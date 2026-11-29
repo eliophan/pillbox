@@ -147,6 +147,35 @@ struct AttributionTests {
     #expect(rows.first { $0.id == "old" }?.terminalPID == 20)
     #expect(rows.first { $0.id == "new" }?.terminalPID == 10)
 }
+@Test func staleSessionDoesNotTakeFreshSessionsProcess() {
+    let h = Harness()
+    h.processes = [RunningProcess(pid: 10, name: "claude", cwd: "/tmp/p", startedAt: h.now.addingTimeInterval(-10))]
+    let rows = Engine(sources: [TimedSessionsSource(now: h.now)], environment: h.environment).refresh().sessions
+    #expect(rows.first { $0.id == "new" }?.terminalPID == 10)
+    #expect(rows.first { $0.id == "old" }?.state == .ended)
+}
+@Test func liveBoundSessionSurvivesCutoffWhenCwdBecomesUnreadable() throws {
+    let h = Harness()
+    h.writeRollout(lines: [Rollout.taskStarted(at: h.now)])
+    h.processes = [RunningProcess(pid: 42, name: "codex", cwd: "/Users/dev/atlas", startedAt: h.now)]
+    let engine = h.engine()
+    #expect(try #require(engine.refresh().sessions.first).terminalPID == 42)
+    h.advance(25 * 3600)
+    h.processes = [RunningProcess(pid: 42, name: "codex", cwd: nil, startedAt: Harness.t0)]
+    let row = try #require(engine.refresh().sessions.first)
+    #expect(row.state == .working && row.terminalPID == 42)
+}
+@Test func boundProcessChangingDirectoryIsNotAssignedTwice() throws {
+    let h = Harness()
+    h.writeRollout(id: "old", lines: [Rollout.taskStarted(at: h.now)])
+    h.processes = [RunningProcess(pid: 42, name: "codex", cwd: "/Users/dev/atlas", startedAt: h.now)]
+    let engine = h.engine()
+    #expect(try #require(engine.refresh().sessions.first).terminalPID == 42)
+    h.writeRollout(id: "new", cwd: "/tmp/other", lines: [Rollout.taskStarted(at: h.now)])
+    h.processes = [RunningProcess(pid: 42, name: "codex", cwd: "/tmp/other", startedAt: h.now)]
+    let rows = engine.refresh().sessions
+    #expect(rows.filter { $0.state == .working }.count == 1)
+}
 private struct TimedSessionsSource: AgentSource {
     let now: Date
     func sessions(in environment: EngineEnvironment) -> [AgentSession] {

@@ -21,7 +21,8 @@ struct T3URLSocket: T3Socket {
     func close() async { task.cancel(with: .goingAway, reason: nil) }
 }
 enum T3Stream {
-    static func consume(socket: any T3Socket, shell: inout T3Shell, onUpdate: (T3Shell) -> Void = { _ in }) async throws {
+    static func consume(socket: any T3Socket, shell: inout T3Shell, onDisconnect: () -> Void = {}, onUpdate: (T3Shell) -> Void = { _ in }) async throws {
+        defer { onDisconnect() }
         let payload: [String: Any] = shell.sequence.map { ["afterSequence": $0] } ?? [:]
         let request: [String: Any] = ["_tag": "Request", "id": 0, "tag": "orchestration.subscribeShell", "payload": payload, "headers": []]
         let data = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])

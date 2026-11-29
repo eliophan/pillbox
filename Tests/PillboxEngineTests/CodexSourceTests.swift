@@ -245,3 +245,14 @@ extension Date {
     h.processes = [RunningProcess(pid: 9, name: "codex", cwd: "/Users/dev/atlas")]
     #expect(h.engine().refresh().sessions.first?.state == .working)
 }
+
+@Test func liveDirectoryDoesNotAdmitUnrelatedOldRollout() {
+    let h = Harness()
+    let old = h.now.addingTimeInterval(-90000)
+    h.writeRollout(id: "old", at: old, lines: [Rollout.taskStarted(at: old)])
+    h.writeRollout(id: "new", lines: [Rollout.taskStarted(at: h.now)])
+    h.processes = [RunningProcess(pid: 9, name: "codex", cwd: "/Users/dev/atlas", startedAt: h.now)]
+    let rows = h.engine().refresh().sessions
+    #expect(rows.count == 1)
+    #expect(rows.first?.id.contains("new") == true)
+}

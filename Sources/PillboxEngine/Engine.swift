@@ -104,6 +104,7 @@ public final class Engine: @unchecked Sendable {
     private var acknowledged: [String: Date] = [:]
     private var currentDone: [String: Date] = [:]
     private var hooks: [String: (HookEvent, Date)] = [:]
+    private var bindings: [String: (AgentSession, RunningProcess)] = [:]
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
         self.sources = sources
@@ -116,24 +117,52 @@ public final class Engine: @unchecked Sendable {
         let now = environment.now()
         var pairing: [Product] = []
         let processes = environment.processes()
+        var refreshEnvironment = environment
+        refreshEnvironment.processes = { processes }
         let raw = sources
             .flatMap { source in
-                let sessions = source.sessions(in: environment)
+                let sessions = source.sessions(in: refreshEnvironment)
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
         let suppressed = environment.suppressExpansion()
         lock.lock()
         defer { lock.unlock() }
-        let bound = raw.map { session in
+        var attributedProcesses = processes
+        var candidates = raw
+        let rawIDs = Set(raw.map(\.id))
+        for (id, (session, previous)) in bindings {
+            guard let process = processes.first(where: { $0.pid == previous.pid && $0.name == previous.name && $0.startedAt == previous.startedAt }),
+                  let cwd = session.sourceCwd else { continue }
+            if !rawIDs.contains(id) { candidates.append(session) }
+            if process.cwd != cwd {
+                attributedProcesses.removeAll { $0.pid == process.pid }
+                var remembered = process
+                remembered.cwd = cwd
+                attributedProcesses.append(remembered)
+            }
+        }
+        let bound = candidates.map { session in
             var session = session
             if let event = hooks.values.map(\.0).first(where: { event in
                 event.source == (session.provider?.rawValue ?? session.product.rawValue)
                     && (session.sourceSessionID == event.sessionId || session.id == event.sessionId)
             }) { session.terminalPID = event.pid }
+            else if let binding = bindings[session.id], attributedProcesses.contains(where: { $0.pid == binding.1.pid && $0.name == binding.1.name && $0.startedAt == binding.1.startedAt }) {
+                session.terminalPID = binding.1.pid
+            }
             return session
         }
-        var sessions = Self.attribute(bound, processes: processes, now: now)
+        var sessions = Self.attribute(bound, processes: attributedProcesses, now: now)
+        sessions.removeAll { session in
+            guard let activity = session.lastFileActivity, now.timeIntervalSince(activity) > 24 * 3600 else { return false }
+            return session.host == .terminal && (session.terminalPID == nil || session.state == .ended)
+        }
+        bindings = Dictionary(sessions.compactMap { session in
+            guard session.host == .terminal, session.state != .ended, let pid = session.terminalPID,
+                  let process = processes.first(where: { $0.pid == pid }) else { return nil }
+            return (session.id, (session, process))
+        }, uniquingKeysWith: { _, last in last })
         for (key, (event, received)) in hooks {
             guard let state = event.state else { continue }
             if let index = sessions.firstIndex(where: { session in
@@ -163,7 +192,9 @@ public final class Engine: @unchecked Sendable {
                     guard process.name == event.source else { return false }
                     return event.pid.map { process.pid == $0 } ?? (process.cwd == event.cwd)
                 }
-                if !live { row.state = .ended }
+                if Provider(rawValue: event.source) == nil && event.pid == nil {
+                    if now.timeIntervalSince(received) >= Self.appInactivityEnd { row.state = .ended }
+                } else if !live { row.state = .ended }
                 row.terminalPID = event.pid
                 sessions += Self.attribute([row], processes: processes, now: now)
             }
@@ -298,25 +329,26 @@ public final class Engine: @unchecked Sendable {
         // A cwd supplies a liveness estimate for terminal rows after their hosts are settled.
         for (location, indices) in terminals {
             var available = terminalPIDs[location, default: []]
-            let ordered = indices.sorted {
-                let a = rows[$0], b = rows[$1]
-                if (a.terminalPID != nil) != (b.terminalPID != nil) { return a.terminalPID != nil }
-                return a.started < b.started
-            }
-            for index in ordered {
+            for index in indices where rows[index].terminalPID != nil {
                 if let pid = rows[index].terminalPID {
                     if let match = available.firstIndex(where: { $0.pid == pid }) { available.remove(at: match) }
                     else { rows[index].state = .ended }
-                    continue
                 }
-                guard !available.isEmpty else { rows[index].state = .ended; continue }
-                let best = available.indices.min { a, b in
-                    let da = available[a].startedAt.map { abs($0.timeIntervalSince(rows[index].started)) } ?? .greatestFiniteMagnitude
-                    let db = available[b].startedAt.map { abs($0.timeIntervalSince(rows[index].started)) } ?? .greatestFiniteMagnitude
-                    return da == db ? available[a].pid < available[b].pid : da < db
-                }!
-                rows[index].terminalPID = available.remove(at: best).pid
             }
+            var remaining = indices.filter { rows[$0].terminalPID == nil }
+            while !remaining.isEmpty && !available.isEmpty {
+                let pairs = remaining.flatMap { index in available.indices.map { (index, $0) } }
+                let best = pairs.min { a, b in
+                    let da = available[a.1].startedAt.map { abs($0.timeIntervalSince(rows[a.0].started)) } ?? .greatestFiniteMagnitude
+                    let db = available[b.1].startedAt.map { abs($0.timeIntervalSince(rows[b.0].started)) } ?? .greatestFiniteMagnitude
+                    if da != db { return da < db }
+                    if rows[a.0].id != rows[b.0].id { return rows[a.0].id < rows[b.0].id }
+                    return available[a.1].pid < available[b.1].pid
+                }!
+                rows[best.0].terminalPID = available.remove(at: best.1).pid
+                remaining.removeAll { $0 == best.0 }
+            }
+            for index in remaining { rows[index].state = .ended }
         }
         return rows
     }
