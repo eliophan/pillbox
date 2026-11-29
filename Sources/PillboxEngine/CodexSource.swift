@@ -4,8 +4,8 @@ import Foundation
 ///
 /// - `task_started` means working; `task_complete` or `turn_aborted` means done.
 /// - The engine uses the originator and process snapshot to assign hosts and track liveness.
-public final class CodexSource: AgentSource, @unchecked Sendable {
-    /// Rollouts older than this are read only while bound to a live process.
+public final class CodexSource: FileSessionSource, @unchecked Sendable {
+    /// Older files are loaded only for a live process.
     static let lookback: TimeInterval = 24 * 3600
 
     private struct Parsed {
@@ -27,24 +27,44 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
     public init() {}
 
     public func sessions(in environment: EngineEnvironment) -> [AgentSession] {
+        observations(in: environment, terminalProducts: []).rows
+    }
+
+    func observations(in environment: EngineEnvironment, terminalProducts: Set<String>)
+        -> (rows: [AgentSession], olderFiles: [OlderSessionFile]) {
         let now = environment.now()
         let cutoff = now.addingTimeInterval(-Self.lookback)
-        let found = rolloutFiles(under: environment.dataRoot, cutoff: cutoff, boundIDs: environment.boundLiveSessionIDs)
+        let found = rolloutFiles(under: environment.dataRoot)
 
         lock.lock()
         defer { lock.unlock() }
         var live: Set<String> = []
         var raw: [AgentSession] = []
+        var olderFiles: [OlderSessionFile] = []
         for file in found {
-            live.insert(file.path)
-            let parsed = cache.value(path: file.path, modified: file.modified, size: file.size) {
-                Self.parse(url: URL(fileURLWithPath: file.path))
+            guard file.modified >= cutoff || environment.boundLiveSessionIDs.contains(file.sessionID) else {
+                if terminalProducts.contains("codex") {
+                    olderFiles.append(OlderSessionFile(
+                        id: file.sessionID, product: .codex, sourceID: file.sourceID, modified: file.modified,
+                        location: { Self.readLocation(file.path) },
+                        load: { self.lock.withLock { self.session(file, now: now) } }
+                    ))
+                }
+                continue
             }
-            guard let parsed, let turn = parsed.turn else { continue }
-            raw.append(Self.session(from: parsed, turn: turn, file: file, now: now))
+            live.insert(file.path)
+            if let row = session(file, now: now) { raw.append(row) }
         }
         cache.retain(live)
-        return raw
+        return (raw, olderFiles)
+    }
+
+    private func session(_ file: RolloutFile, now: Date) -> AgentSession? {
+        let parsed = cache.value(path: file.path, modified: file.modified, size: file.size) {
+            Self.parse(url: URL(fileURLWithPath: file.path))
+        }
+        guard let parsed, let turn = parsed.turn else { return nil }
+        return Self.session(from: parsed, turn: turn, file: file, now: now)
     }
 
     // MARK: Session mapping
@@ -62,8 +82,8 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
             changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
-            lastFileActivity: min(file.modified, now),
-            sourceMarker: parsed.originator, sourceSessionID: String(URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent.suffix(36)), sourceCwd: parsed.cwd
+            lastFileActivity: file.modified,
+            sourceMarker: parsed.originator, sourceSessionID: file.sourceID, sourceCwd: parsed.cwd
         )
         session.sourceStartedAt = parsed.startedAt
         return session
@@ -76,9 +96,10 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
         var modified: Date
         var size: Int
         var sessionID: String { "codex:" + path }
+        var sourceID: String { String(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent.suffix(36)) }
     }
 
-    private func rolloutFiles(under root: URL, cutoff: Date, boundIDs: Set<String>) -> [RolloutFile] {
+    private func rolloutFiles(under root: URL) -> [RolloutFile] {
         let sessions = root.appendingPathComponent(".codex/sessions", isDirectory: true)
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
         guard let walker = FileManager.default.enumerator(at: sessions, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
@@ -90,8 +111,7 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
                   let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
                   let modified = values.contentModificationDate
             else { continue }
-            let file = RolloutFile(path: url.path, modified: modified, size: values.fileSize ?? 0)
-            if modified >= cutoff || boundIDs.contains(file.sessionID) { files.append(file) }
+            files.append(RolloutFile(path: url.path, modified: modified, size: values.fileSize ?? 0))
         }
         return files
     }
@@ -122,7 +142,14 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
     }
 
     /// Reads from the start until the meta line and the first real user prompt are found.
-    private static func readHead(_ handle: FileHandle, dates: DateParser) -> Head? {
+    private static func readLocation(_ path: String) -> (cwd: String, marker: String)? {
+        guard let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return nil }
+        defer { try? handle.close() }
+        guard let head = readHead(handle, dates: DateParser(), includeTitle: false) else { return nil }
+        return (head.cwd, head.originator)
+    }
+
+    private static func readHead(_ handle: FileHandle, dates: DateParser, includeTitle: Bool = true) -> Head? {
         var head: Head?
         var buffer = Data()
         var consumed = 0
@@ -143,6 +170,7 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
                         startedAt: dates.parse(payload["timestamp"] as? String) ?? .distantPast,
                         title: nil
                     )
+                    if !includeTitle { return head }
                 } else if head?.title == nil, let title = userPrompt(object, payload) {
                     head?.title = title
                     return head

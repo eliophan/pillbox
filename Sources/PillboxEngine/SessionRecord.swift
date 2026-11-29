@@ -72,15 +72,75 @@ struct SessionRecord {
     }
 }
 
+struct SessionReconciliation {
+    var records: [String: SessionRecord] = [:]
+    var evictedFiles: [SourceSessionIdentity: Date] = [:]
+
+    func admitsFile(_ identity: SourceSessionIdentity, modified: Date) -> Bool {
+        evictedFiles[identity].map { modified > $0 } ?? true
+    }
+}
+
+struct DoneAcknowledgements {
+    private var changes: [String: Date] = [:]
+
+    mutating func acknowledge(_ record: SessionRecord) {
+        guard record.phase == .done else { return }
+        let row = record.observation
+        changes[row.id] = max(row.changed, changes[row.id] ?? row.changed)
+    }
+
+    mutating func visibleSessions(in records: [String: SessionRecord]) -> [AgentSession] {
+        changes = changes.filter { id, changed in
+            records[id].map { $0.observation.changed <= changed } ?? true
+        }
+        return records.values.compactMap { record in
+            if record.phase == .done, changes[record.observation.id] != nil { return nil }
+            return record.session
+        }
+    }
+}
+
+/// An out-of-window file. Reading its cwd is cheaper than parsing the session.
+struct OlderSessionFile {
+    let id: String
+    let product: Product
+    let sourceID: String
+    let modified: Date
+    let location: () -> (cwd: String, marker: String)?
+    let load: () -> AgentSession?
+
+    var identity: SourceSessionIdentity { SourceSessionIdentity(source: product.rawValue, id: sourceID) }
+}
+
+protocol FileSessionSource: AgentSource {
+    func observations(in environment: EngineEnvironment, terminalProducts: Set<String>)
+        -> (rows: [AgentSession], olderFiles: [OlderSessionFile])
+}
+
 func reconcile(
-    _ records: [String: SessionRecord],
+    _ previous: SessionReconciliation,
     sourceObservations: [AgentSession],
     hooks pendingHooks: [SourceSessionIdentity: HookObservation],
     processSnapshot processes: SessionProcesses,
     now: Date
-) -> [String: SessionRecord] {
-    let observedIDs = Set(sourceObservations.map(\.id))
-    var rows = sourceObservations
+) -> SessionReconciliation {
+    var next = previous
+    let records = previous.records.filter { _, record in
+        guard let endedAt = record.phase.endedAt, now.timeIntervalSince(endedAt) >= Engine.hideEndedAfter else {
+            return true
+        }
+        if let modified = record.observation.lastFileActivity {
+            let identity = SourceSessionIdentity(record.observation)
+            next.evictedFiles[identity] = max(modified, next.evictedFiles[identity] ?? modified)
+        }
+        return false
+    }
+    var rows = sourceObservations.filter { row in
+        guard let modified = row.lastFileActivity else { return true }
+        return next.admitsFile(SourceSessionIdentity(row), modified: modified)
+    }
+    let observedIDs = Set(rows.map(\.id))
     var hooks = pendingHooks
     for record in records.values {
         if let hook = record.hook, hooks[hook.identity] == nil { hooks[hook.identity] = hook }
@@ -100,32 +160,34 @@ func reconcile(
             row.state != .ended && !(row.host == .t3 && row.jumpTarget != nil) && row.changed <= $0.received ? $0 : nil
         }
         let previous = records[row.id] ?? hook.flatMap { records[$0.rowID] }
-        observations[row.id] = ReconcileObservation(row, hook: applied, previous: previous, pending: pendingHooks)
+        observations[row.id] = ReconcileObservation(row, hook: applied, previous: previous, pending: pendingHooks, now: now)
     }
-    for hook in hooks.values {
+    for hook in hooks.values where next.evictedFiles[hook.identity] == nil {
         let previous = records[hook.rowID]
         let row = hook.row(started: previous?.observation.started ?? hook.received)
         for attributed in processes.attribute([row]) {
-            observations[row.id] = ReconcileObservation(attributed, hook: hook, previous: previous, pending: pendingHooks)
+            observations[row.id] = ReconcileObservation(attributed, hook: hook, previous: previous, pending: pendingHooks, now: now)
         }
     }
 
     let bindings = processes.bind(observations.values)
-    return observations.compactMapValues { observation in
+    next.records = observations.compactMapValues { observation in
         let binding = bindings[observation.row.id]
         return observation.record(binding: binding, processes: processes, now: now)
     }
+    return next
 }
 
 private struct ReconcileObservation {
     var row: AgentSession
     let hook: HookObservation?
     let previous: SessionRecord?
+    let fileActivity: Date?
     let lastActivity: Date
     let hasNewActivity: Bool
 
     init(_ row: AgentSession, hook: HookObservation?, previous: SessionRecord?,
-         pending: [SourceSessionIdentity: HookObservation]) {
+         pending: [SourceSessionIdentity: HookObservation], now: Date) {
         self.row = row
         self.hook = hook
         self.previous = previous
@@ -133,7 +195,8 @@ private struct ReconcileObservation {
             self.row.state = state
             self.row.changed = hook.received
         }
-        let activity = max(row.lastFileActivity ?? row.changed, self.row.changed)
+        fileActivity = row.lastFileActivity.map { min($0, now) }
+        let activity = max(fileActivity ?? row.changed, self.row.changed)
         lastActivity = activity
         hasNewActivity = (previous.map { activity > $0.lastActivity } ?? true)
             || hook.map { pending[$0.identity] != nil } == true
@@ -162,7 +225,7 @@ private struct ReconcileObservation {
                     ? min(lastActivity, now) : now
             }
         } else if usesInactivity && !processes.hasT3Process(row) {
-            let timeout = (row.lastFileActivity ?? lastActivity).addingTimeInterval(Engine.appInactivityEnd)
+            let timeout = (fileActivity ?? lastActivity).addingTimeInterval(Engine.appInactivityEnd)
             endedAt = now >= timeout ? timeout : nil
         } else {
             endedAt = nil
@@ -195,6 +258,8 @@ struct SessionProcesses {
     private var byLocation: [Location: [RunningProcess]] = [:]
     private var t3PIDs: Set<Int32> = []
     private var t3Sessions: Set<SourceSessionIdentity> = []
+
+    var terminalProducts: Set<String> { Set(byLocation.keys.map(\.source)) }
 
     init(_ processes: [RunningProcess]) {
         byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
@@ -233,6 +298,14 @@ struct SessionProcesses {
         t3Sessions.contains(SourceSessionIdentity(row))
     }
 
+    private func host(for identity: SourceSessionIdentity, marker: String?) -> Host {
+        switch (identity.source, marker) {
+        case ("claude", "claude-desktop"), ("codex", "Codex Desktop"): .app
+        case ("claude", "t3-code"), ("codex", "T3 Code"): .t3
+        default: t3Sessions.contains(identity) ? .t3 : .terminal
+        }
+    }
+
     func attribute(_ sessions: [AgentSession]) -> [AgentSession] {
         let owned = Set(sessions.compactMap { row -> SourceSessionIdentity? in
             guard row.product == .t3, row.provider != nil, row.sourceSessionID != nil else { return nil }
@@ -241,15 +314,9 @@ struct SessionProcesses {
         return sessions.compactMap { row in
             guard let provider = Provider(rawValue: row.product.rawValue), row.sourceCwd != nil else { return row }
             var row = row
-            switch (provider, row.sourceMarker) {
-            case (.claude, "claude-desktop"), (.codex, "Codex Desktop"):
-                row.host = .app
-            case (.claude, "t3-code"), (.codex, "T3 Code"):
-                row.host = .t3
-            default:
-                row.host = hasT3Process(row) ? .t3 : .terminal
-            }
-            if row.host != .app, owned.contains(SourceSessionIdentity(row)) { return nil }
+            let identity = SourceSessionIdentity(row)
+            row.host = host(for: identity, marker: row.sourceMarker)
+            if row.host != .app, owned.contains(identity) { return nil }
             if row.host == .t3 {
                 row.product = .t3
                 row.provider = provider
@@ -265,6 +332,42 @@ struct SessionProcesses {
         // A partial scan must not erase the known birth time used to detect PID reuse.
         process.startedAt = process.startedAt ?? previous.startedAt
         return process
+    }
+
+    func recoverUnboundSessions(
+        in next: inout SessionReconciliation, from files: [OlderSessionFile], now: Date
+    ) {
+        let assigned = Set(next.records.values.compactMap(\.boundPid))
+        var available = byLocation.compactMapValues { processes -> [RunningProcess]? in
+            let unbound = processes.filter { !assigned.contains($0.pid) }
+            return unbound.isEmpty ? nil : unbound
+        }
+        guard !available.isEmpty else { return }
+        var owned = Set(next.records.values.map { SourceSessionIdentity($0.observation) })
+        for file in files.sorted(by: { ($0.modified, $0.id) > ($1.modified, $1.id) }) {
+            guard available.keys.contains(where: { $0.source == file.product.rawValue }),
+                  !owned.contains(file.identity), next.admitsFile(file.identity, modified: file.modified),
+                  let (cwd, marker) = file.location(), host(for: file.identity, marker: marker) == .terminal else { continue }
+            let location = Location(source: file.product.rawValue, cwd: cwd)
+            guard var candidates = available[location], let raw = file.load(), raw.sourceCwd == cwd,
+                  host(for: file.identity, marker: raw.sourceMarker) == .terminal, raw.state != .ended else { continue }
+
+            let start = raw.sourceStartedAt ?? raw.started
+            guard let index = candidates.indices.min(by: {
+                (Self.distance(candidates[$0], from: start), candidates[$0].pid)
+                    < (Self.distance(candidates[$1], from: start), candidates[$1].pid)
+            }) else { continue }
+            let process = candidates.remove(at: index)
+            let observation = ReconcileObservation(raw, hook: nil, previous: nil, pending: [:], now: now)
+            next.records[raw.id] = observation.record(binding: process, processes: self, now: now)
+            owned.insert(file.identity)
+            available[location] = candidates.isEmpty ? nil : candidates
+            if available.isEmpty { break }
+        }
+    }
+
+    private static func distance(_ process: RunningProcess, from start: Date) -> TimeInterval {
+        process.startedAt.map { abs($0.timeIntervalSince(start)) } ?? .infinity
     }
 
     fileprivate func bind(_ observations: Dictionary<String, ReconcileObservation>.Values) -> [String: RunningProcess] {
@@ -297,7 +400,7 @@ struct SessionProcesses {
 
             for process in candidates {
                 let start = row.sourceStartedAt ?? row.started
-                let distance = process.startedAt.map { abs($0.timeIntervalSince(start)) } ?? .infinity
+                let distance = Self.distance(process, from: start)
                 pairs.append(Pair(session: row.id, process: process, explicit: hook?.event.pid != nil, distance: distance))
             }
         }

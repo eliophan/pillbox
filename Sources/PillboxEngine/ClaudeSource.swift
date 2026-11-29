@@ -8,8 +8,8 @@ import Foundation
 ///   (sub-agent) records are skipped, so late or trailing writes never flip a finished turn.
 /// - Nothing infers "done" from silence, so a long tool call with no transcript writes stays working.
 /// - The engine uses the entrypoint and process snapshot to assign hosts and track liveness.
-public final class ClaudeSource: AgentSource, @unchecked Sendable {
-    /// Transcripts older than this are read only while bound to a live process.
+public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
+    /// Older files are loaded only for a live process.
     static let lookback: TimeInterval = 24 * 3600
 
     private struct Parsed {
@@ -34,24 +34,44 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
     public init() {}
 
     public func sessions(in environment: EngineEnvironment) -> [AgentSession] {
+        observations(in: environment, terminalProducts: []).rows
+    }
+
+    func observations(in environment: EngineEnvironment, terminalProducts: Set<String>)
+        -> (rows: [AgentSession], olderFiles: [OlderSessionFile]) {
         let now = environment.now()
         let cutoff = now.addingTimeInterval(-Self.lookback)
-        let found = transcriptFiles(under: environment.dataRoot, cutoff: cutoff, boundIDs: environment.boundLiveSessionIDs)
+        let found = transcriptFiles(under: environment.dataRoot)
 
         lock.lock()
         defer { lock.unlock() }
         var live: Set<String> = []
         var raw: [AgentSession] = []
+        var olderFiles: [OlderSessionFile] = []
         for file in found {
-            live.insert(file.path)
-            let parsed = cache.value(path: file.path, modified: file.modified, size: file.size) {
-                Self.parse(url: URL(fileURLWithPath: file.path))
+            guard file.modified >= cutoff || environment.boundLiveSessionIDs.contains(file.sessionID) else {
+                if terminalProducts.contains("claude") {
+                    olderFiles.append(OlderSessionFile(
+                        id: file.sessionID, product: .claude, sourceID: file.sourceID, modified: file.modified,
+                        location: { Self.readLocation(file.path) },
+                        load: { self.lock.withLock { self.session(file, now: now) } }
+                    ))
+                }
+                continue
             }
-            guard let parsed, let turn = parsed.turn else { continue }
-            raw.append(Self.session(from: parsed, turn: turn, file: file, now: now))
+            live.insert(file.path)
+            if let row = session(file, now: now) { raw.append(row) }
         }
         cache.retain(live)
-        return raw
+        return (raw, olderFiles)
+    }
+
+    private func session(_ file: TranscriptFile, now: Date) -> AgentSession? {
+        let parsed = cache.value(path: file.path, modified: file.modified, size: file.size) {
+            Self.parse(url: URL(fileURLWithPath: file.path))
+        }
+        guard let parsed, let turn = parsed.turn else { return nil }
+        return Self.session(from: parsed, turn: turn, file: file, now: now)
     }
 
     // MARK: Session mapping
@@ -69,8 +89,8 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
             changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
-            lastFileActivity: min(file.modified, now),
-            sourceMarker: parsed.entrypoint, sourceSessionID: URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent, sourceCwd: parsed.cwd
+            lastFileActivity: file.modified,
+            sourceMarker: parsed.entrypoint, sourceSessionID: file.sourceID, sourceCwd: parsed.cwd
         )
         session.sourceStartedAt = parsed.startedAt
         return session
@@ -83,9 +103,10 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
         var modified: Date
         var size: Int
         var sessionID: String { "claude:" + path }
+        var sourceID: String { URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent }
     }
 
-    private func transcriptFiles(under root: URL, cutoff: Date, boundIDs: Set<String>) -> [TranscriptFile] {
+    private func transcriptFiles(under root: URL) -> [TranscriptFile] {
         let projects = root.appendingPathComponent(".claude/projects", isDirectory: true)
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
         guard let directories = try? FileManager.default.contentsOfDirectory(
@@ -100,8 +121,7 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
                 guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
                       let modified = values.contentModificationDate
                 else { continue }
-                let file = TranscriptFile(path: url.path, modified: modified, size: values.fileSize ?? 0)
-                if modified >= cutoff || boundIDs.contains(file.sessionID) { files.append(file) }
+                files.append(TranscriptFile(path: url.path, modified: modified, size: values.fileSize ?? 0))
             }
         }
         return files
@@ -134,7 +154,14 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
     }
 
     /// Reads from the start until the first record with a cwd and the first real user prompt are found.
-    private static func readHead(_ handle: FileHandle, dates: DateParser) -> Head? {
+    private static func readLocation(_ path: String) -> (cwd: String, marker: String)? {
+        guard let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return nil }
+        defer { try? handle.close() }
+        guard let head = readHead(handle, dates: DateParser(), includeTitle: false) else { return nil }
+        return (head.cwd, head.entrypoint)
+    }
+
+    private static func readHead(_ handle: FileHandle, dates: DateParser, includeTitle: Bool = true) -> Head? {
         var head: Head?
         var buffer = Data()
         var consumed = 0
@@ -153,6 +180,7 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
                         startedAt: dates.parse(object["timestamp"] as? String) ?? .distantPast,
                         title: nil
                     )
+                    if !includeTitle { return head }
                 }
                 if head != nil, head?.title == nil, let prompt = humanPrompt(object) {
                     head?.title = String(prompt.prefix(140))

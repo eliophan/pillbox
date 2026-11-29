@@ -3,6 +3,35 @@ import Testing
 @testable import PillboxEngine
 
 struct SessionReconciliationTests {
+    @Test(arguments: [Product.codex, .claude])
+    func coldStartBindsOnlyTheNewestOldFileInTheProcessDirectory(product: Product) {
+        let h = Harness()
+        let cwd = "/Users/dev/atlas"
+        let newest = h.now.addingTimeInterval(-3 * 24 * 3600)
+        let older = newest.addingTimeInterval(-60)
+        let unrelated = newest.addingTimeInterval(60)
+        let expected: URL
+        let engine: Engine
+        if product == .codex {
+            h.writeRollout(id: "older", at: older, lines: [Rollout.taskStarted(at: older)])
+            h.writeRollout(id: "unrelated", cwd: "/tmp/other", at: unrelated, lines: [Rollout.taskStarted(at: unrelated)])
+            expected = h.writeRollout(id: "newest", at: newest, lines: [Rollout.taskStarted(at: newest)])
+            engine = h.engine()
+        } else {
+            h.writeTranscript(id: "older", at: older, lines: [Transcript().prompt("Older", at: older)])
+            h.writeTranscript(id: "unrelated", cwd: "/tmp/other", at: unrelated,
+                              lines: [Transcript(cwd: "/tmp/other").prompt("Other", at: unrelated)])
+            expected = h.writeTranscript(id: "newest", at: newest, lines: [Transcript().prompt("Newest", at: newest)])
+            engine = h.claudeEngine()
+        }
+        h.processes = [RunningProcess(pid: 42, name: product.rawValue, cwd: cwd, startedAt: older)]
+
+        let rows = engine.refresh().sessions
+        #expect(rows.count == 1)
+        #expect(rows.first?.id.hasSuffix("/" + expected.lastPathComponent) == true)
+        #expect(rows.first?.state == .working && rows.first?.terminalPID == 42)
+    }
+
     @Test(arguments: [false, true])
     func bindingsAreRecomputedWhenACloserSessionAppears(twoProcesses: Bool) throws {
         let h = Harness()
@@ -62,5 +91,31 @@ struct SessionReconciliationTests {
         #expect(engine.refresh().sessions.first?.changed == endedAt)
         h.advance(1)
         #expect(engine.refresh().sessions.isEmpty)
+    }
+
+    @Test(arguments: [0, 3 * 24 * 3600])
+    func evictedFileCannotBindToAReplacementProcessUntilModified(age: Int) throws {
+        let h = Harness()
+        let cwd = "/Users/dev/atlas"
+        let start = h.now.addingTimeInterval(-Double(age))
+        let rollout = h.writeRollout(at: start, lines: [Rollout.taskStarted(at: start)])
+        h.processes = [RunningProcess(pid: 42, name: "codex", cwd: cwd, startedAt: start)]
+        let engine = h.engine()
+        let first = try #require(engine.refresh().sessions.first)
+        #expect(first.state == .working && first.terminalPID == 42)
+
+        h.advance(1)
+        h.processes = []
+        let ended = try #require(engine.refresh().sessions.first)
+        #expect(ended.id == first.id && ended.state == .ended)
+        h.advance(Engine.hideEndedAfter)
+        #expect(engine.refresh().sessions.isEmpty)
+
+        h.processes = [RunningProcess(pid: 43, name: "codex", cwd: cwd, startedAt: h.now)]
+        #expect(engine.refresh().sessions.isEmpty)
+        h.advance(1)
+        h.append([Rollout.taskStarted(at: h.now)], to: rollout)
+        let resumed = try #require(engine.refresh().sessions.first)
+        #expect(resumed.id == first.id && resumed.state == .working && resumed.terminalPID == 43)
     }
 }

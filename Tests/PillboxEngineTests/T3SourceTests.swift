@@ -49,6 +49,30 @@ struct T3SourceTests {
         #expect(t3.engine().refresh().pill == .idle)
     }
 
+    @Test func doneAcknowledgementSurvivesAMissingRefresh() throws {
+        let t3 = T3Harness()
+        t3.thread("t-1")
+        t3.run("t-1", status: "completed", completed: -300)
+        let source = T3Source()
+        let engine = Engine(sources: [source], environment: t3.harness.environment)
+        let first = try #require(engine.refresh().sessions.first)
+        #expect(first.state == .done)
+        engine.acknowledgeDone(first.id)
+        #expect(engine.refresh().sessions.isEmpty)
+
+        t3.exec("UPDATE orchestration_v2_projection_threads SET archived_at = '\(t3.iso(0))' WHERE thread_id = 't-1'")
+        #expect(source.sessions(in: t3.harness.environment).isEmpty)
+        #expect(engine.refresh().sessions.isEmpty)
+
+        t3.exec("UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = 't-1'")
+        #expect(source.sessions(in: t3.harness.environment).first?.changed == first.changed)
+        #expect(engine.refresh().sessions.isEmpty)
+
+        t3.run("t-1", ordinal: 2, status: "completed", requested: -200, completed: -100)
+        let latest = try #require(engine.refresh().sessions.first)
+        #expect(latest.id == first.id && latest.state == .done && latest.changed > first.changed)
+    }
+
     @Test("a pending approval request is needs-you approval, even while a run is working")
     func pendingApproval() {
         let t3 = T3Harness()

@@ -101,9 +101,8 @@ public final class Engine: @unchecked Sendable {
     private let lock = NSLock()
     private let refreshLock = NSLock()
     private var policy = PresentationPolicy()
-    private var records: [String: SessionRecord] = [:]
-    private var acknowledged: [String: Date] = [:]
-    private var currentDone: [String: Date] = [:]
+    private var reconciliation = SessionReconciliation()
+    private var acknowledged = DoneAcknowledgements()
     private var pendingHooks: [SourceSessionIdentity: HookObservation] = [:]
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
@@ -118,38 +117,41 @@ public final class Engine: @unchecked Sendable {
         var pairing: [Product] = []
         let processes = environment.processes()
         let processSnapshot = SessionProcesses(processes)
-        let previous = lock.withLock { records }
+        let previous = lock.withLock { reconciliation }
         var refreshEnvironment = environment
         refreshEnvironment.now = { now }
         refreshEnvironment.processes = { processes }
-        refreshEnvironment.boundLiveSessionIDs = Set(previous.values.compactMap { record in
+        refreshEnvironment.boundLiveSessionIDs = Set(previous.records.values.compactMap { record in
             guard let process = record.boundProcess, processSnapshot.liveBinding(for: process) != nil else { return nil }
             return record.observation.id
         })
-        let raw = sources
-            .flatMap { source in
-                let sessions = source.sessions(in: refreshEnvironment)
-                if case .pairingRequired(let product) = source.health() { pairing.append(product) }
-                return sessions
+        var olderFiles: [OlderSessionFile] = []
+        let terminalProducts = processSnapshot.terminalProducts
+        let raw = sources.flatMap { source in
+            let sessions: [AgentSession]
+            if let source = source as? any FileSessionSource {
+                let observations = source.observations(in: refreshEnvironment, terminalProducts: terminalProducts)
+                sessions = observations.rows
+                olderFiles.append(contentsOf: observations.olderFiles)
+            } else {
+                sessions = source.sessions(in: refreshEnvironment)
             }
+            if case .pairingRequired(let product) = source.health() { pairing.append(product) }
+            return sessions
+        }
         let suppressed = environment.suppressExpansion()
         let hooks = lock.withLock {
             let hooks = pendingHooks
             pendingHooks.removeAll()
             return hooks
         }
-        let next = reconcile(previous, sourceObservations: raw, hooks: hooks, processSnapshot: processSnapshot, now: now)
+        var next = reconcile(previous, sourceObservations: raw, hooks: hooks, processSnapshot: processSnapshot, now: now)
+        processSnapshot.recoverUnboundSessions(in: &next, from: olderFiles, now: now)
 
         lock.lock()
         defer { lock.unlock() }
-        records = next
-        acknowledged = acknowledged.filter { id, changed in
-            next[id]?.phase == .done && next[id]?.observation.changed == changed
-        }
-        let visible = next.values.map(\.session)
-            .filter { acknowledged[$0.id] == nil }
-            .sorted(by: Self.order)
-        currentDone = Dictionary(visible.filter { $0.state == .done }.map { ($0.id, $0.changed) }, uniquingKeysWith: { _, last in last })
+        reconciliation = next
+        let visible = acknowledged.visibleSessions(in: next.records).sorted(by: Self.order)
         let presentation = policy.update(sessions: visible, now: now, suppressExpansion: suppressed)
         return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
     }
@@ -157,7 +159,7 @@ public final class Engine: @unchecked Sendable {
     public func acknowledgeDone(_ id: String) {
         lock.lock()
         defer { lock.unlock() }
-        if let changed = currentDone[id] { acknowledged[id] = changed }
+        if let record = reconciliation.records[id] { acknowledged.acknowledge(record) }
     }
 
     public func ingest(_ event: HookEvent) {
