@@ -50,7 +50,9 @@ struct ListPanel: View {
 
     var body: some View {
         let snapshot = model.snapshot
-        let groups = Product.allCases.filter { product in snapshot.sessions.contains { $0.product == product } }
+        let groups = Product.allCases.filter { product in
+            snapshot.sessions.contains { $0.product == product } || snapshot.pairingRequired.contains(product)
+        }
         VStack(alignment: .leading, spacing: 0) {
             if groups.isEmpty {
                 Text("No agents running")
@@ -61,6 +63,7 @@ struct ListPanel: View {
                 if index > 0 { Divider().overlay(.white.opacity(0.08)).padding(.horizontal, 12).padding(.top, 6) }
                 let items = snapshot.sessions.filter { $0.product == product }
                 GroupHeader(product: product, items: items)
+                if snapshot.pairingRequired.contains(product) { PairingRow(product: product) }
                 ForEach(items) { SessionRow(session: $0, now: snapshot.generatedAt) }
             }
             Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
@@ -100,6 +103,25 @@ private struct GroupHeader: View {
     }
 }
 
+/// Shown instead of guessed states when a source's data format is not understood.
+private struct PairingRow: View {
+    let product: Product
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "link").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text("Pair with \(product.pairingName)").font(.system(size: 13)).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .accessibilityIdentifier("pillbox.pair.\(product.rawValue)")
+    }
+}
+
+private extension Product {
+    var pairingName: String { self == .t3 ? "T3" : displayName }
+}
+
 private struct SessionRow: View {
     let session: AgentSession
     let now: Date
@@ -117,10 +139,16 @@ private struct SessionRow: View {
                     .font(.system(size: 11, weight: .medium)).monospacedDigit()
                     .foregroundStyle(status?.color ?? .secondary)
             }
-            Text(session.title)
-                .font(.system(size: 13, weight: session.state == .working ? .semibold : .regular))
-                .foregroundStyle(session.state == .working ? .primary : .secondary)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(session.title)
+                    .font(.system(size: 13, weight: session.state == .working ? .semibold : .regular))
+                    .foregroundStyle(session.state == .working ? .primary : .secondary)
+                    .lineLimit(1)
+                if let provider = session.provider {
+                    Spacer(minLength: 0)
+                    ProductLogo(product: provider == .claude ? .claude : .codex, size: 12)
+                }
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 7)
         .background(
@@ -130,6 +158,9 @@ private struct SessionRow: View {
         )
         .contentShape(Rectangle())
         .onHover { hover = $0 }
+        .onTapGesture {
+            if let target = session.jumpTarget { NSWorkspace.shared.open(target) }
+        }
     }
 
     private var hostTag: String? {

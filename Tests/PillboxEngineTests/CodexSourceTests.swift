@@ -227,7 +227,7 @@ struct PillTests {
     }
 }
 
-private extension Date {
+extension Date {
     /// Rollout timestamps carry millisecond precision.
     var roundedToMillis: Date { Date(timeIntervalSince1970: (timeIntervalSince1970 * 1000).rounded() / 1000) }
 }
