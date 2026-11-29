@@ -268,14 +268,15 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
         return (working: true, at: at)
     }
 
-    /// The latest assistant batch of main-thread `tool_use` ids and the results that came back for it.
-    /// Claude Code runs some tools in parallel, so one result does not mean the agent resumed; it
-    /// has resumed only once every call in the batch has its result.
-    /// Fed records newest first, it closes at the user record before the batch.
+    /// Main-thread `tool_use` ids grouped into assistant batches, and the results that came back.
+    /// Claude Code runs some tools in parallel, so one result does not mean the agent resumed; a batch
+    /// is answered only once every call in it has its result. The agent has resumed once any batch in
+    /// the turn is answered, so a newer batch that is still open never cancels an earlier resume.
+    /// Fed records newest first; a user record ends the batch above it.
     private struct ToolBatch {
         private var calls: Set<String> = []
         private var results: [String: Date] = [:]
-        private var sawAssistant = false
+        private var answeredAt: Date?
         private var closed = false
 
         mutating func visit(_ object: [String: Any], dates: DateParser) {
@@ -285,15 +286,15 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             else { return }
             let blocks = message["content"] as? [[String: Any]] ?? []
             if type == "assistant" {
-                sawAssistant = true
                 for block in blocks where block["type"] as? String == "tool_use" {
                     if let id = block["id"] as? String { calls.insert(id) }
                 }
                 return
             }
             if let text = message["content"] as? String, text.hasPrefix("<") { return } // local command output
+            closeOpenBatch()
             let toolResults = blocks.filter { $0["type"] as? String == "tool_result" }
-            if sawAssistant || toolResults.isEmpty {
+            if toolResults.isEmpty {
                 closed = true
                 return
             }
@@ -303,10 +304,20 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             }
         }
 
-        /// When the last result for the batch landed, once every call has one and the whole batch was seen.
+        private mutating func closeOpenBatch() {
+            if !calls.isEmpty, calls.allSatisfy({ results[$0] != nil }) {
+                let landed = calls.compactMap { results[$0] }.max()
+                answeredAt = [answeredAt, landed].compactMap { $0 }.max()
+            }
+            calls = []
+        }
+
+        /// When the latest answered batch's last result landed. The oldest batch counts only once the
+        /// whole of it was seen: the prompt closed it, or the walk reached the start of the file.
         func resumedAt(startReached: Bool) -> Date? {
-            guard closed || startReached, !calls.isEmpty, calls.allSatisfy({ results[$0] != nil }) else { return nil }
-            return calls.compactMap { results[$0] }.max()
+            var copy = self
+            if closed || startReached { copy.closeOpenBatch() }
+            return copy.answeredAt
         }
     }
 

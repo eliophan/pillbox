@@ -21,6 +21,7 @@ struct HookTests {
 
     @Test(arguments: [
         ("tool_use", SessionState.needsYou(.approval)),
+        ("tool_result_then_tool_use", .working),
         ("prompt", .working),
         ("tool_result", .working),
         ("end_turn", .done),
@@ -45,13 +46,42 @@ struct HookTests {
         let lines = switch laterRecord {
         case "prompt": [transcript.prompt("Try another approach", at: h.now)]
         case "tool_result": [transcript.toolResult(at: h.now)]
-        case "tool_use": [transcript.toolResult(at: h.now), transcript.assistant(stopReason: "tool_use", toolID: "toolu_02", at: h.now)]
+        case "tool_use": [transcript.assistant(stopReason: "tool_use", toolID: "toolu_02", at: h.now)]
+        case "tool_result_then_tool_use":
+            [transcript.toolResult(at: h.now), transcript.assistant(stopReason: "tool_use", toolID: "toolu_02", at: h.now)]
         default: [transcript.assistant(stopReason: laterRecord, at: h.now)]
         }
         h.append(lines, to: url)
 
         let after = try #require(engine.refresh().sessions.first { $0.id == before.id })
         #expect(after.state == expected)
+    }
+
+    @Test func claudeResumeIsKeptWhenTheNextRecordLandsInTheSameRefresh() throws {
+        let h = Harness()
+        let transcript = Transcript()
+        let url = h.writeTranscript(lines: [
+            transcript.prompt("Run the checks", at: h.now), transcript.assistant(stopReason: "tool_use", at: h.now),
+        ])
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd)]
+        let engine = h.claudeEngine()
+        let before = try #require(engine.refresh().sessions.first { $0.sourceSessionID == transcript.sessionId })
+
+        h.advance(1)
+        engine.ingest(HookEvent(version: 1, event: "approval", sessionId: transcript.sessionId, cwd: transcript.cwd,
+                                source: "claude", title: nil, pid: nil))
+        try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
+
+        h.advance(2)
+        let resultAt = h.now
+        h.advance(1.5)
+        h.append([
+            transcript.toolResult(at: resultAt), transcript.assistant(stopReason: nil, at: h.now),
+        ], to: url)
+        #expect(engine.refresh().sessions.first { $0.id == before.id }?.state == .working)
+
+        h.advance(30)
+        #expect(engine.refresh().sessions.first { $0.id == before.id }?.state == .working)
     }
 
     @Test func claudeParallelResultKeepsApprovalUntilTheWholeBatchReturns() throws {
@@ -105,6 +135,7 @@ struct HookTests {
 
     @Test(arguments: [
         ("function_call", SessionState.needsYou(.approval)),
+        ("function_call_output_then_function_call", .working),
         ("function_call_output", .working),
         ("custom_tool_call_output", .working),
     ])
@@ -127,9 +158,12 @@ struct HookTests {
         try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
 
         h.advance(2)
-        let lines = laterRecord == "function_call"
-            ? [Rollout.toolOutput(at: h.now), Rollout.functionCall(id: "call_02", at: h.now)]
-            : [Rollout.toolOutput(at: h.now, custom: custom)]
+        let lines = switch laterRecord {
+        case "function_call": [Rollout.functionCall(id: "call_02", at: h.now)]
+        case "function_call_output_then_function_call":
+            [Rollout.toolOutput(at: h.now), Rollout.functionCall(id: "call_02", at: h.now)]
+        default: [Rollout.toolOutput(at: h.now, custom: custom)]
+        }
         h.append(lines, to: url)
 
         let after = try #require(engine.refresh().sessions.first { $0.id == before.id })

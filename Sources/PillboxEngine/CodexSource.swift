@@ -224,17 +224,19 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
 
     private static let callIDMarker = Data("\"call_id\"".utf8)
 
-    /// The latest batch of `function_call` and `custom_tool_call` ids and the outputs recorded for it.
+    /// Batches of `function_call` and `custom_tool_call` ids, and the outputs recorded for them.
     /// Codex only records an output once the call has run (after any approval), and parallel calls
-    /// finish separately, so the agent has resumed only once every call in the batch has its output.
-    /// Fed lines newest first, it closes at the output of an earlier call.
+    /// finish separately, so a batch is answered only once every call in it has its output. The agent
+    /// has resumed once any batch in the turn is answered, so a newer batch that is still open never
+    /// cancels an earlier resume.
+    /// Fed lines newest first; an output ends the batch of calls above it.
     private struct ToolBatch {
         private var calls: Set<String> = []
         private var outputs: [String: Date] = [:]
-        private var closed = false
+        private var answeredAt: Date?
 
         mutating func visit(_ line: Data, dates: DateParser) {
-            guard !closed, line.range(of: callIDMarker) != nil,
+            guard line.range(of: callIDMarker) != nil,
                   let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
                   object["type"] as? String == "response_item",
                   let payload = object["payload"] as? [String: Any],
@@ -244,20 +246,27 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
             case "function_call", "custom_tool_call":
                 calls.insert(id)
             case "function_call_output", "custom_tool_call_output":
-                if !calls.isEmpty {
-                    closed = true
-                } else if let at = dates.parse(object["timestamp"] as? String) {
-                    outputs[id] = max(at, outputs[id] ?? at)
-                }
+                closeOpenBatch()
+                if let at = dates.parse(object["timestamp"] as? String) { outputs[id] = max(at, outputs[id] ?? at) }
             default:
                 break
             }
         }
 
-        /// When the last output for the batch was recorded, once every call has one.
+        private mutating func closeOpenBatch() {
+            if !calls.isEmpty, calls.allSatisfy({ outputs[$0] != nil }) {
+                let landed = calls.compactMap { outputs[$0] }.max()
+                answeredAt = [answeredAt, landed].compactMap { $0 }.max()
+            }
+            calls = []
+        }
+
+        /// When the latest answered batch's last output was recorded. Call it at the turn event, where
+        /// the oldest batch is whole.
         var resumedAt: Date? {
-            guard !calls.isEmpty, calls.allSatisfy({ outputs[$0] != nil }) else { return nil }
-            return calls.compactMap { outputs[$0] }.max()
+            var copy = self
+            copy.closeOpenBatch()
+            return copy.answeredAt
         }
     }
 
