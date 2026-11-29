@@ -85,13 +85,14 @@ public protocol Presenter: AnyObject {
 }
 
 public final class Engine: @unchecked Sendable {
-    /// Ended sessions disappear this long after their last activity.
+    /// Ended sessions disappear this long after their end is observed.
     public static let hideEndedAfter: TimeInterval = 10 * 60
 
     private let sources: [any AgentSource]
     private let environment: EngineEnvironment
     private let lock = NSLock()
     private var policy = PresentationPolicy()
+    private var endedAt: [String: Date] = [:]
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
         self.sources = sources
@@ -109,8 +110,19 @@ public final class Engine: @unchecked Sendable {
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
-            .filter { session in
-                session.state != .ended || now.timeIntervalSince(session.changed) < Self.hideEndedAfter
+            .compactMap { session -> AgentSession? in
+                var session = session
+                if session.state == .ended {
+                    if session.host == .terminal {
+                        let end = endedAt[session.id] ?? now
+                        endedAt[session.id] = end
+                        session.changed = end
+                    }
+                    guard now.timeIntervalSince(session.changed) < Self.hideEndedAfter else { return nil }
+                } else {
+                    endedAt.removeValue(forKey: session.id)
+                }
+                return session
             }
             .sorted(by: Self.order)
         let presentation = policy.update(sessions: visible, now: now, suppressExpansion: environment.suppressExpansion())
