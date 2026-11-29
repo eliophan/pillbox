@@ -7,8 +7,8 @@ public struct HookFileStore {
         public let url: URL
         public let before: String
         public let after: String
-        fileprivate let existed: Bool
-        fileprivate let action: HookInstaller.Action
+        let existed: Bool
+        let action: HookInstaller.Action
     }
     public enum StoreError: Error { case changedSincePreview, outsideRoot }
 
@@ -22,11 +22,24 @@ public struct HookFileStore {
         self.executable = executable
     }
 
+    private func contains(_ path: String, in base: String) -> Bool {
+        path == base || path.hasPrefix(base.hasSuffix("/") ? base : base + "/")
+    }
+
+    private func verifyDescriptor(_ fd: Int32) throws {
+        var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        var base = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(fd, F_GETPATH, &actual) == 0, realpath(root.path, &base) != nil else { throw StoreError.outsideRoot }
+        let path = String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        let rootPath = String(decoding: base.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        guard contains(path, in: rootPath) else { throw StoreError.outsideRoot }
+    }
+
     private func check(_ url: URL) throws {
         let base = root.standardizedFileURL.resolvingSymlinksInPath().path
         let absoluteRoot = root.standardizedFileURL.path
         let absolutePath = url.standardizedFileURL.path
-        guard absolutePath.hasPrefix(absoluteRoot.hasSuffix("/") ? absoluteRoot : absoluteRoot + "/") else { throw StoreError.outsideRoot }
+        guard contains(absolutePath, in: absoluteRoot) else { throw StoreError.outsideRoot }
         let relative = String(absolutePath.dropFirst(absoluteRoot.count))
         var resolved = URL(fileURLWithPath: base)
         for component in relative.split(separator: "/") {
@@ -34,7 +47,7 @@ public struct HookFileStore {
             resolved = resolved.resolvingSymlinksInPath()
         }
         let path = resolved.path
-        guard path == base || path.hasPrefix(base.hasSuffix("/") ? base : base + "/") else {
+        guard contains(path, in: base) else {
             throw StoreError.outsideRoot
         }
     }
@@ -48,13 +61,8 @@ public struct HookFileStore {
         }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
-        var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        var base = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-              fcntl(fd, F_GETPATH, &actual) == 0, realpath(root.path, &base) != nil else { throw StoreError.outsideRoot }
-        let path = String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        let rootPath = String(decoding: base.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        guard path.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/") else { throw StoreError.outsideRoot }
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw StoreError.outsideRoot }
+        try verifyDescriptor(fd)
         return try handle.readToEnd() ?? Data()
     }
 
@@ -91,12 +99,7 @@ public struct HookFileStore {
             defer { close(directory) }
             func verifyDirectory() throws {
                 try check(parent.appendingPathComponent("placeholder"))
-                var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-                var rootPath = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-                guard fcntl(directory, F_GETPATH, &actual) == 0, realpath(root.path, &rootPath) != nil else { throw StoreError.outsideRoot }
-                let path = String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                let base = String(decoding: rootPath.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                guard path == base || path.hasPrefix(base + "/") else { throw StoreError.outsideRoot }
+                try verifyDescriptor(directory)
             }
             try verifyDirectory()
             let name = change.url.lastPathComponent
@@ -122,7 +125,8 @@ public struct HookFileStore {
                 let handle = FileHandle(fileDescriptor: markerFD, closeOnDealloc: true)
                 if let data = try handle.readToEnd() { origin = try? JSONDecoder().decode(Origin.self, from: data) }
             } else if errno != ENOENT { throw StoreError.outsideRoot }
-            if change.action == .install && change.existed && markerFD >= 0 {
+            if change.action == .install && change.existed && markerFD >= 0 &&
+                (origin?.sha256 != digest(Data(change.before.utf8)) || change.before != change.after) {
                 guard unlinkat(directory, markerName, 0) == 0 else { throw StoreError.outsideRoot }
                 origin = nil
             }

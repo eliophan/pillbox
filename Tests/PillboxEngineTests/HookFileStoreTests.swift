@@ -42,6 +42,30 @@ final class HookFileStoreTests: XCTestCase {
         try store.apply(store.preview(.uninstall))
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "\n")
     }
+    func testRootSlashPreviewAndApply() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("settings.json")
+        try "{}".write(to: file, atomically: true, encoding: .utf8)
+        let store = HookFileStore(root: URL(fileURLWithPath: "/"), executable: "/tmp/pillbox-hook")
+        _ = try store.preview(.install)
+        let change = HookFileStore.Change(url: file, before: "{}", after: "{\"test\":true}", existed: true, action: .install)
+        try store.apply([change])
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{\"test\":true}")
+    }
+
+    func testReinstallPreservesCreatedFileOrigin() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        try store.apply(store.preview(.install))
+        try store.apply(store.preview(.install))
+        try store.apply(store.preview(.uninstall))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(".claude/settings.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(".codex/hooks.json").path))
+    }
+
     func testMissingFilesInstallAndUninstall() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -164,6 +164,36 @@ struct HookExecutableTests {
         #expect(received.event?.state == .done)
     }
 
+    @Test(arguments: [
+        (String(repeating: "😀", count: 200), "/tmp"),
+        ("a" + String(repeating: "\u{301}", count: 1500), "/tmp"),
+        ("title", "/" + String(repeating: "x", count: 1499))
+    ])
+    func deliversBoundedUnicodeEvent(title: String, cwd: String) throws {
+        let path = "/tmp/pb-\(UUID().uuidString).sock"
+        let received = expectationBox()
+        let listener = try #require(HookSocket.listen(path: path) { received.set($0) })
+        defer { listener.cancel() }
+        let process = Process()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        process.executableURL = root.appendingPathComponent(".build/debug/pillbox-hook")
+        process.arguments = ["claude"]
+        var env = ProcessInfo.processInfo.environment
+        env["PILLBOX_HOOK_SOCKET"] = path
+        process.environment = env
+        let input = Pipe()
+        process.standardInput = input
+        try process.run()
+        input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: ["session_id": "abc", "cwd": cwd, "hook_event_name": "Stop", "title": title]))
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(received.semaphore.wait(timeout: .now() + 1) == .success)
+        let event = try #require(received.event)
+        #expect(try JSONEncoder().encode(event).count <= 1800)
+        #expect(event.state == .done)
+    }
+
     @Test func deliversEvent() throws {
         let path = "/tmp/pb-\(UUID().uuidString).sock"
         let received = expectationBox()
