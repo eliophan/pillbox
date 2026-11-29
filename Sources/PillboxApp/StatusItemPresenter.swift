@@ -33,6 +33,7 @@ final class StatusItemPresenter: Presenter {
     private var dismissedUntil = Date.distantPast
     /// Tells the engine the user pinned the panel open (true) or closed it (false).
     var onPin: (Bool) -> Void = { _ in }
+    var onSettings: () -> Void = {}
 
     init() {
         pillHost = PassthroughHostingView(rootView: PillView(model: model))
@@ -47,8 +48,9 @@ final class StatusItemPresenter: Presenter {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = panelHost
         panel.setAccessibilityIdentifier(AccessibilityID.panel)
-        panel.setAccessibilityLabel("Pillbox sessions")
+        panel.setAccessibilityLabel(String(localized: "Pillbox sessions", bundle: .module))
 
+        model.onSettings = { [weak self] in self?.hidePanel(); self?.onSettings() }
         model.onReview = { [weak self] in self?.pinOpen() }
         model.onLater = { [weak self] in self?.dismissCard() }
 
@@ -167,10 +169,10 @@ final class StatusItemPresenter: Presenter {
 
     private static func summary(_ pill: PillState) -> String {
         switch pill {
-        case .idle: "No agents working"
-        case .working(let count, _): "\(count) working"
-        case .needsYou(let session, let more): "\(session.product.displayName) needs you" + (more > 0 ? ", plus \(more) more" : "")
-        case .done(let session, let more): "\(session.product.displayName) finished" + (more > 0 ? ", plus \(more) more" : "")
+        case .idle: String(localized: "No agents working", bundle: .module)
+        case .working(let count, _): String(localized: "\(count) working", bundle: .module)
+        case .needsYou(let session, let more): String(localized: "\(session.product.displayName) needs you", bundle: .module) + (more > 0 ? String(localized: ", plus \(more) more", bundle: .module) : "")
+        case .done(let session, let more): String(localized: "\(session.product.displayName) finished", bundle: .module) + (more > 0 ? String(localized: ", plus \(more) more", bundle: .module) : "")
         }
     }
 }
