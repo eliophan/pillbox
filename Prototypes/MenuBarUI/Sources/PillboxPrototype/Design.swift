@@ -46,23 +46,14 @@ enum Status {
     }
 }
 
-/// The status glyph. Working spins slowly, the way an agent is "thinking".
+/// The status glyph: static and coloured. Colour lives on icons only, never on backgrounds.
 struct StatusIcon: View {
     let status: Status
     var size: CGFloat = 13
     var body: some View {
-        if status == .working {
-            TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
-                Image(systemName: "circle.dashed")
-                    .font(.system(size: size, weight: .semibold))
-                    .rotationEffect(.degrees(ctx.date.timeIntervalSinceReferenceDate * 90))
-            }
+        Image(systemName: status.symbol)
+            .font(.system(size: size, weight: .semibold))
             .foregroundStyle(status.color)
-        } else {
-            Image(systemName: status.symbol)
-                .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(status.color)
-        }
     }
 }
 
@@ -123,35 +114,6 @@ struct LogoStack: View {
     }
 }
 
-/// Logo wrapped in a spinning dashed ring while working, with a status badge when it needs you or is done.
-struct LiveLogo: View {
-    let product: Product
-    let status: Status?
-    var size: CGFloat = 14
-    var body: some View {
-        ZStack {
-            ProductLogo(product: product, size: size)
-            if status == .working {
-                TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
-                    Circle()
-                        .trim(from: 0, to: 0.7)
-                        .stroke(Status.working.color, style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
-                        .frame(width: size + 4, height: size + 4)
-                        .rotationEffect(.degrees(ctx.date.timeIntervalSinceReferenceDate * 240))
-                }
-            }
-        }
-        .frame(width: size + 4, height: size + 4)
-        .overlay(alignment: .bottomTrailing) {
-            if let status, status != .working {
-                Circle().fill(status.color).frame(width: 6, height: 6)
-                    .overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1))
-                    .offset(x: 1, y: 1)
-            }
-        }
-    }
-}
-
 struct Glass: ViewModifier {
     var radius: CGFloat
     func body(content: Content) -> some View {
@@ -170,7 +132,7 @@ struct Glass: ViewModifier {
 
 extension View { func glass(_ r: CGFloat) -> some View { modifier(Glass(radius: r)) } }
 
-// MARK: - Pill (system size: 22pt tall, translucent dark like the Now Playing capsule)
+// MARK: - Pill (same size as the system Live Activity capsule: 24pt tall, translucent dark)
 
 struct PillView: View {
     @ObservedObject var store: Store
@@ -178,36 +140,33 @@ struct PillView: View {
 
     var body: some View {
         let products = store.activeProducts
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             if let s = store.session(store.flash) {
-                LiveLogo(product: s.host.product, status: .done)
-                Text("Done").foregroundStyle(Status.done.color)
+                ProductLogo(product: s.host.product, size: 16)
+                StatusIcon(status: .done, size: 11)
+                Text("Done")
             } else if let s = store.needsYou.first {
                 let st = Status(s)
-                LiveLogo(product: s.host.product, status: st)
-                HStack(spacing: 3) {
-                    Image(systemName: st.symbol).font(.system(size: 10, weight: .bold))
-                    Text(st.label)
-                }
-                .foregroundStyle(.black)
-                .padding(.horizontal, 6).frame(height: 16)
-                .background(Capsule().fill(st.color))
-                if store.needsYou.count > 1 { Text("+\(store.needsYou.count - 1)").foregroundStyle(st.color) }
+                ProductLogo(product: s.host.product, size: 16)
+                StatusIcon(status: st, size: 11)
+                Text(st.label)
+                if store.needsYou.count > 1 { Text("+\(store.needsYou.count - 1)").foregroundStyle(.white.opacity(0.6)) }
             } else if products.isEmpty {
                 Image(systemName: "moon.zzz").font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
             } else if products.count == 1 {
-                LiveLogo(product: products[0], status: .working)
+                ProductLogo(product: products[0], size: 16)
+                StatusIcon(status: .working, size: 11)
                 Text("\(store.active.count) working").monospacedDigit()
             } else {
-                LogoStack(products: products, ring: Color(red: 0.1, green: 0.1, blue: 0.13))
+                LogoStack(products: products, size: 16, ring: Color(red: 0.1, green: 0.1, blue: 0.13))
                 StatusIcon(status: .working, size: 11)
                 Text("\(store.active.count)").monospacedDigit()
             }
         }
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(.white)
-        .padding(.leading, 4).padding(.trailing, 8)
-        .frame(height: 22)
+        .padding(.leading, 5).padding(.trailing, 10)
+        .frame(height: 24)
         .background(Capsule().fill(Self.fill))
         .animation(.snappy(duration: 0.3), value: store.flash)
         .animation(.snappy(duration: 0.3), value: store.anyNeedsYou)
@@ -265,10 +224,13 @@ struct EventCard: View {
             }
             HStack(spacing: 8) {
                 Button { store.open(s) } label: {
-                    Text(st == .done ? "Open" : "Review").font(.system(size: 12, weight: .semibold))
-                        .frame(maxWidth: .infinity).frame(height: 26)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(st == .done ? Color.white.opacity(0.12) : st.color))
-                        .foregroundStyle(st == .done ? .white : .black)
+                    HStack(spacing: 5) {
+                        StatusIcon(status: st, size: 11)
+                        Text(st == .done ? "Open" : "Review")
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(maxWidth: .infinity).frame(height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.12)))
                 }.buttonStyle(.plain)
                 Button { store.panel = .closed } label: {
                     Text("Later").font(.system(size: 12, weight: .medium))
@@ -363,7 +325,7 @@ struct SessionRow: View {
             .padding(.horizontal, 12).padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hover ? Color.white.opacity(0.07) : st == .approval || st == .input ? st.color.opacity(0.08) : .clear)
+                    .fill(hover ? Color.white.opacity(0.07) : .clear)
                     .padding(.horizontal, 4)
             )
             .contentShape(Rectangle())
