@@ -26,15 +26,6 @@ public enum Product: Sendable, Hashable {
         return allCases.filter { unique.contains($0) } + unique.filter { if case .other = $0 { true } else { false } }.sorted { $0.rawValue < $1.rawValue }
     }
 
-    public var displayName: String {
-        switch self {
-        case .claude: "Claude"
-        case .t3: "T3 Code"
-        case .codex: "Codex"
-        case .other(let name): name
-        }
-    }
-
     public var bundleID: String {
         switch self {
         case .claude: "com.anthropic.claudefordesktop"
@@ -71,8 +62,8 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     public let id: String
     public var product: Product
     public var host: Host
-    public var project: String
-    public var title: String
+    public var project: String?
+    public var title: String?
     public var state: SessionState
     /// When the current turn started (working), or the session began.
     public var started: Date
@@ -89,7 +80,7 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     public var sourceCwd: String?
 
     public init(
-        id: String, product: Product, host: Host, project: String, title: String,
+        id: String, product: Product, host: Host, project: String?, title: String?,
         state: SessionState, started: Date, changed: Date,
         provider: Provider? = nil, jumpTarget: URL? = nil,
         terminalPID: Int32? = nil, lastFileActivity: Date? = nil,

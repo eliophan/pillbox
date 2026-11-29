@@ -31,7 +31,7 @@ struct HookTests {
         let event = HookEvent(version: 1, event: "working", sessionId: "xyz", cwd: "/tmp", source: "gemini", title: nil, pid: nil)
         engine.ingest(event)
         let session = try #require(engine.refresh().sessions.first)
-        #expect(session.product.displayName == "gemini")
+        #expect(session.product == .other("gemini"))
         #expect(session.product == .other("gemini"))
     }
 

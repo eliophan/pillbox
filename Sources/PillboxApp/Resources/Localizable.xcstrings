@@ -58,7 +58,15 @@
     "%llds": {},
     "%lldm": {},
     "%lldh %lldm": {},
-    "%lldd": {}
+    "%lldd": {},
+    "Claude": {},
+    "T3 Code": {},
+    "Codex": {},
+    "%@ session": {},
+    "No Project": {},
+    "T3": {},
+    "+%lld": {},
+    "%lld": {}
   },
   "version": "1.0"
 }

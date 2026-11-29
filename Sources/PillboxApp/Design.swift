@@ -125,7 +125,7 @@ struct LogoStack: View {
                 ProductLogo(product: product, size: size).zIndex(Double(products.count - index))
             }
             if products.count > limit {
-                Text("+\(products.count - limit)")
+                Text("+\(products.count - limit)", bundle: .module)
                     .font(.system(size: size * 0.45, weight: .bold))
                     .frame(width: size, height: size)
                     .background(Circle().fill(Color(white: 0.25)))
@@ -180,4 +180,21 @@ extension PillboxEngine.Host {
         case .t3: nil
         }
     }
+}
+
+
+extension Product {
+    var displayName: String {
+        switch self {
+        case .claude: String(localized: "Claude", bundle: .module)
+        case .t3: String(localized: "T3 Code", bundle: .module)
+        case .codex: String(localized: "Codex", bundle: .module)
+        case .other(let name): name
+        }
+    }
+}
+
+extension AgentSession {
+    var displayTitle: String { title ?? String(localized: "\(product.displayName) session", bundle: .module) }
+    var displayProject: String { project ?? String(localized: "No Project", bundle: .module) }
 }

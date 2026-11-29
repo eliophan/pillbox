@@ -54,8 +54,8 @@ private struct EventLine: View {
                     Spacer()
                     Text(Elapsed.text(from: event.at, to: now)).font(.system(size: 10)).foregroundStyle(.tertiary)
                 }
-                Text(session.title).font(.system(size: 13)).lineLimit(1)
-                Text([session.project, session.host.label].compactMap { $0 }.joined(separator: " · "))
+                Text(session.displayTitle).font(.system(size: 13)).lineLimit(1)
+                Text([session.displayProject, session.host.label].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }

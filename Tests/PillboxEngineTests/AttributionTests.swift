@@ -117,7 +117,7 @@ struct AttributionTests {
         let hostedCodex = try #require(rows.first { $0.id == "t3:fx-approval" })
         #expect(hostedCodex.host == .t3 && hostedCodex.provider == .codex)
         #expect(hostedCodex.state == .needsYou(.approval))
-        #expect(!rows.contains { $0.title.hasPrefix("Provider copy:") })
+        #expect(!rows.contains { $0.title?.hasPrefix("Provider copy:") == true })
     }
 
     @Test("a provider hook without a transcript preserves the single canonical T3 row")
