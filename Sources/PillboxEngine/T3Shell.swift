@@ -57,7 +57,7 @@ struct T3Shell {
             let changed = state == .done ? (thread.latestRunCompletedAt.flatMap(Self.date) ?? updated) : updated
             let provider: Provider? = thread.providerInstanceId == "claudeAgent" ? .claude : (thread.providerInstanceId.hasPrefix("codex") ? .codex : nil)
             return AgentSession(id: "t3:" + thread.id, product: .t3, host: .t3,
-                project: projects[thread.projectId]?.title ?? "No Project", title: thread.title,
+                project: projects[thread.projectId]?.title, title: thread.title,
                 state: state, started: min(started, now), changed: min(changed, now), provider: provider,
                 jumpTarget: T3Source.deepLink(environmentID: environmentID, threadID: thread.id))
         }

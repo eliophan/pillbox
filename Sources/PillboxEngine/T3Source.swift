@@ -58,7 +58,7 @@ public final class T3Source: AgentSource, @unchecked Sendable {
     /// One bounded range scan on `updated_at` (partial index), then indexed per-thread lookups.
     /// Exclusions match t3code-bar's sidebar list; run and request subqueries use the same ordering.
     private static let threadQuery = """
-        SELECT t.thread_id, t.title, COALESCE(p.title, 'No Project'), t.default_provider, t.updated_at,
+        SELECT t.thread_id, t.title, p.title, t.default_provider, t.updated_at,
             (SELECT r.status FROM orchestration_v2_projection_runs r
              WHERE r.thread_id = t.thread_id AND r.status IN ('preparing', 'starting', 'running', 'waiting')
                AND COALESCE(json_extract(r.payload_json, '$.silent'), 0) != 1
@@ -107,7 +107,7 @@ public final class T3Source: AgentSource, @unchecked Sendable {
         """
 
     private static func session(_ row: SQLiteReader.Row, environmentID: String, now: Date) -> AgentSession? {
-        guard let id = row[0].text, let title = row[1].text, let project = row[2].text,
+        guard let id = row[0].text, let title = row[1].text,
               let updated = row[4].text.flatMap(parseDate)
         else { return nil }
         let activeStatus = row[5].text
@@ -142,7 +142,7 @@ public final class T3Source: AgentSource, @unchecked Sendable {
         let started = activeStarted ?? latestStarted ?? updated
         let changed = state == .done ? (latestCompleted ?? updated) : updated
         return AgentSession(
-            id: "t3:" + id, product: .t3, host: .t3, project: project, title: title,
+            id: "t3:" + id, product: .t3, host: .t3, project: row[2].text, title: title,
             state: state, started: min(started, now), changed: min(changed, now),
             provider: provider(row[16].text) ?? provider(row[3].text),
             jumpTarget: deepLink(environmentID: environmentID, threadID: id),

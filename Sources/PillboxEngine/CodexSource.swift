@@ -57,7 +57,7 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
             product: .codex,
             host: .terminal,
             project: project.isEmpty ? parsed.cwd : project,
-            title: parsed.title ?? "Codex session",
+            title: parsed.title,
             state: turn.working ? .working : .done,
             started: turn.working ? turn.at : parsed.startedAt,
             // A working turn is active as long as the file changes; a finished one changed when it finished.

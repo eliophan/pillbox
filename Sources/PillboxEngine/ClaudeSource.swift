@@ -64,7 +64,7 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
             product: .claude,
             host: .terminal,
             project: project.isEmpty ? parsed.cwd : project,
-            title: parsed.title ?? "Claude session",
+            title: parsed.title,
             state: turn.working ? .working : .done,
             started: turn.working ? turn.promptAt : parsed.startedAt,
             // A working turn is active as long as the file changes; a finished one changed when it finished.

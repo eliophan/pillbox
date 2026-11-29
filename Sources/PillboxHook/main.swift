@@ -5,7 +5,17 @@ import PillboxEngine
 func readPayload() -> Data? {
     let fd = STDIN_FILENO
     guard fcntl(fd, F_SETFL, O_NONBLOCK) != -1 else { return nil }
-    let deadline = DispatchTime.now().uptimeNanoseconds + 60_000_000
+    let started = DispatchTime.now().uptimeNanoseconds
+    let deadline = started + 60_000_000
+    if ProcessInfo.processInfo.environment["PILLBOX_HOOK_TIMING"] == "1" {
+        FileHandle.standardError.write(Data("ready\n".utf8))
+    }
+    defer {
+        if ProcessInfo.processInfo.environment["PILLBOX_HOOK_TIMING"] == "1" {
+            let elapsed = DispatchTime.now().uptimeNanoseconds - started
+            FileHandle.standardError.write(Data("elapsed_ns=\(elapsed) deadline_ns=\(deadline - started)\n".utf8))
+        }
+    }
     var data = Data()
     var buffer = [UInt8](repeating: 0, count: 4096)
     while data.count <= 65_536 {

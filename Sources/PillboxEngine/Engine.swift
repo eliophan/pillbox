@@ -156,7 +156,7 @@ public final class Engine: @unchecked Sendable {
                 var row = AgentSession(
                     id: event.source + ":hook:" + event.sessionId, product: product, host: .terminal,
                     project: URL(fileURLWithPath: event.cwd).lastPathComponent,
-                    title: event.title ?? product.displayName + " session", state: state, started: received, changed: received,
+                    title: event.title, state: state, started: received, changed: received,
                     sourceSessionID: event.sessionId, sourceCwd: event.cwd
                 )
                 let live = processes.contains { process in

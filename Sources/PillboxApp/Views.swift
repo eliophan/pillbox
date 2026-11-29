@@ -35,18 +35,18 @@ struct PillView: View {
             case .working(let count, let products):
                 LogoStack(products: products, size: 16)
                 StatusIcon(status: .working, size: 11)
-                Text("\(count)").monospacedDigit()
+                Text("\(count)", bundle: .module).monospacedDigit()
             case .needsYou(let session, let more):
                 let status = Status(session.state) ?? .approval
                 ProductLogo(product: session.product, size: 16)
                 StatusIcon(status: status, size: 11)
                 Text(status.label)
-                if more > 0 { Text("+\(more)").foregroundStyle(.white.opacity(0.6)) }
+                if more > 0 { Text("+\(more)", bundle: .module).foregroundStyle(.white.opacity(0.6)) }
             case .done(let session, let more):
                 ProductLogo(product: session.product, size: 16)
                 StatusIcon(status: .done, size: 11)
                 Text("Done", bundle: .module)
-                if more > 0 { Text("+\(more)").foregroundStyle(.white.opacity(0.6)) }
+                if more > 0 { Text("+\(more)", bundle: .module).foregroundStyle(.white.opacity(0.6)) }
             }
         }
         .font(.system(size: 12, weight: .semibold))
@@ -148,7 +148,7 @@ private struct PairingRow: View {
 }
 
 private extension Product {
-    var pairingName: String { self == .t3 ? "T3" : displayName }
+    var pairingName: String { self == .t3 ? String(localized: "T3", bundle: .module) : displayName }
 }
 
 private struct SessionRow: View {
@@ -161,7 +161,7 @@ private struct SessionRow: View {
         let status = Status(session.state)
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text(session.project).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(session.displayProject).font(.system(size: 12)).foregroundStyle(.secondary)
                 if let tag = session.host.label { Text(tag).font(.system(size: 10)).foregroundStyle(.tertiary) }
                 Spacer()
                 if let status { StatusIcon(status: status, size: 11) }
@@ -170,7 +170,7 @@ private struct SessionRow: View {
                     .foregroundStyle(.secondary)
             }
             HStack(spacing: 6) {
-                Text(session.title)
+                Text(session.displayTitle)
                     .font(.system(size: 13, weight: session.state == .working ? .semibold : .regular))
                     .foregroundStyle(session.state == .working ? .primary : .secondary)
                     .lineLimit(1)
