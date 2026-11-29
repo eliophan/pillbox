@@ -8,10 +8,12 @@ public enum HookInstaller {
     public static func transform(_ contents: String, source: Source, action: Action, executable: String) throws -> String {
         guard executable.hasPrefix("/"), !executable.contains("\n"), !executable.contains("\r") else { throw Error.invalidExecutable }
         let input = contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : contents
-        guard let parsed = try? OrderedJSON.parse(input), case .object = parsed else { throw Error.invalidConfiguration }
+        guard (try? JSONSerialization.jsonObject(with: Data(input.utf8))) is [String: Any] else { throw Error.invalidConfiguration }
         let bytes = Array(input.utf8)
         var parser = JSONRanges(bytes: bytes)
         let root = try parser.value()
+        parser.space()
+        guard parser.index == bytes.count else { throw Error.invalidConfiguration }
         guard let rootMembers = root.members else { throw Error.invalidConfiguration }
         let hooksMember = rootMembers.first { $0.key == "hooks" }
         if let hooksMember, hooksMember.value.members == nil { throw Error.invalidConfiguration }
@@ -21,16 +23,22 @@ public enum HookInstaller {
         let quoted = "'" + executable.replacingOccurrences(of: "'", with: "'\\''") + "'"
         typealias Edit = (Range<Int>, String)
         var edits: [Edit] = []
-        func raw(_ node: JSONNode) -> String { String(decoding: bytes[node.start..<node.end], as: UTF8.self) }
+        func stringValue(_ node: JSONNode?) -> String? {
+            guard let node else { return nil }
+            return try? JSONSerialization.jsonObject(with: Data(bytes[node.start..<node.end]), options: .fragmentsAllowed) as? String
+        }
         func owned(_ node: JSONNode) -> String? {
-            guard let value = try? OrderedJSON.parse(raw(node)), case .object(let entry, _) = value, entry.count == 1, entry[0].0 == "hooks",
-                  case .array(let commands, _) = entry[0].1, commands.count == 1,
-                  case .object(let fields, _) = commands[0], fields.count == 2,
-                  fields.first(where: { $0.0 == "type" })?.1.stringValue == "command",
-                  let command = fields.first(where: { $0.0 == "command" })?.1.stringValue, command.hasSuffix(suffix) else { return nil }
+            guard let entry = node.members, entry.count == 1, entry[0].key == "hooks",
+                  let commands = entry[0].value.elements, commands.count == 1,
+                  let fields = commands[0].members, fields.count == 2,
+                  stringValue(fields.first(where: { $0.key == "type" })?.value) == "command",
+                  let command = stringValue(fields.first(where: { $0.key == "command" })?.value), command.hasSuffix(suffix) else { return nil }
             return command
         }
-        func encoded(_ text: String) -> String { OrderedJSON.string(text).render() }
+        func encoded(_ text: String) -> String {
+            let data = try! JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes])
+            return String(decoding: data, as: UTF8.self)
+        }
         func entry(_ eventCreated: Bool) -> String {
             let flags = "pillbox-created-\(hooksMember == nil ? 1 : 0)\(eventCreated ? 1 : 0)\(contents.isEmpty ? 1 : 0)"
             let command = "\(quoted) \(source.rawValue) # \(flags)\(suffix)"
@@ -90,120 +98,12 @@ public enum HookInstaller {
         var output = bytes
         for (range, replacement) in edits.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) { output.replaceSubrange(range, with: replacement.utf8) }
         let result = String(decoding: output, as: UTF8.self)
-        if action == .uninstall && createdFile && (try? OrderedJSON.parse(result)).map({ if case .object(let fields, _) = $0 { fields.isEmpty } else { false } }) == true { return "" }
+        if action == .uninstall && createdFile && ((try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? [String: Any])?.isEmpty == true { return "" }
         return result
     }
 
 }
-import Foundation
-
-// Raw fragments retain the spelling of values we do not modify.
 private enum JSONParseError: Error { case invalid }
-
-indirect enum OrderedJSON {
-    case object([(String, OrderedJSON)], String?)
-    case array([OrderedJSON], String?)
-    case scalar(String)
-
-    static func parse(_ text: String) throws -> OrderedJSON {
-        var parser = Parser(bytes: Array(text.utf8))
-        let result = try parser.value()
-        parser.space()
-        guard parser.index == parser.bytes.count else { throw JSONParseError.invalid }
-        return result
-    }
-
-    static func string(_ value: String) -> OrderedJSON {
-        let data = try! JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .withoutEscapingSlashes])
-        return .scalar(String(decoding: data, as: UTF8.self))
-    }
-
-    var stringValue: String? {
-        guard case .scalar(let raw) = self,
-              let value = try? JSONSerialization.jsonObject(with: Data(raw.utf8), options: .fragmentsAllowed) as? String else { return nil }
-        return value
-    }
-
-    func render(_ depth: Int = 0) -> String {
-        let indent = String(repeating: "  ", count: depth)
-        let child = indent + "  "
-        switch self {
-        case .scalar(let raw): return raw
-        case .object(_, let raw?) , .array(_, let raw?): return raw
-        case .object(let pairs, nil):
-            guard !pairs.isEmpty else { return "{}" }
-            return "{\n" + pairs.map { child + OrderedJSON.string($0.0).render() + ": " + $0.1.render(depth + 1) }.joined(separator: ",\n") + "\n" + indent + "}"
-        case .array(let values, nil):
-            guard !values.isEmpty else { return "[]" }
-            return "[\n" + values.map { child + $0.render(depth + 1) }.joined(separator: ",\n") + "\n" + indent + "]"
-        }
-    }
-
-    private struct Parser {
-        let bytes: [UInt8]
-        var index = 0
-        mutating func space() { while index < bytes.count && [9, 10, 13, 32].contains(bytes[index]) { index += 1 } }
-        mutating func value() throws -> OrderedJSON {
-            space()
-            let start = index
-            guard index < bytes.count else { throw JSONParseError.invalid }
-            if bytes[index] == 123 {
-                index += 1; space()
-                var pairs: [(String, OrderedJSON)] = []
-                if !take(125) {
-                    repeat {
-                        space(); let keyRaw = try tokenString()
-                        guard let key = try? JSONSerialization.jsonObject(with: Data(keyRaw.utf8), options: .fragmentsAllowed) as? String,
-                              !pairs.contains(where: { $0.0 == key }) else { throw JSONParseError.invalid }
-                        space(); guard take(58) else { throw JSONParseError.invalid }
-                        pairs.append((key, try value())); space()
-                        if take(125) { break }
-                        guard take(44) else { throw JSONParseError.invalid }
-                    } while true
-                }
-                return .object(pairs, raw(start))
-            }
-            if bytes[index] == 91 {
-                index += 1; space()
-                var values: [OrderedJSON] = []
-                if !take(93) {
-                    repeat {
-                        values.append(try value()); space()
-                        if take(93) { break }
-                        guard take(44) else { throw JSONParseError.invalid }
-                    } while true
-                }
-                return .array(values, raw(start))
-            }
-            if bytes[index] == 34 { return .scalar(try tokenString()) }
-            while index < bytes.count && ![9, 10, 13, 32, 44, 93, 125].contains(bytes[index]) { index += 1 }
-            let token = raw(start)
-            guard !token.isEmpty, (try? JSONSerialization.jsonObject(with: Data(token.utf8), options: .fragmentsAllowed)) != nil else { throw JSONParseError.invalid }
-            return .scalar(token)
-        }
-        mutating func tokenString() throws -> String {
-            let start = index
-            guard take(34) else { throw JSONParseError.invalid }
-            var escaped = false
-            while index < bytes.count {
-                let byte = bytes[index]; index += 1
-                if escaped { escaped = false; continue }
-                if byte == 92 { escaped = true; continue }
-                if byte == 34 {
-                    let token = raw(start)
-                    guard (try? JSONSerialization.jsonObject(with: Data(token.utf8), options: .fragmentsAllowed)) is String else { throw JSONParseError.invalid }
-                    return token
-                }
-            }
-            throw JSONParseError.invalid
-        }
-        mutating func take(_ byte: UInt8) -> Bool {
-            guard index < bytes.count, bytes[index] == byte else { return false }
-            index += 1; return true
-        }
-        func raw(_ start: Int) -> String { String(decoding: bytes[start..<index], as: UTF8.self) }
-    }
-}
 
 private struct JSONNode {
     struct Member { let key: String; let start: Int; let value: JSONNode }
@@ -242,8 +142,12 @@ private struct JSONRanges {
                 space(); let memberStart = index; let key = try string(); space()
                 guard index < bytes.count, bytes[index] == 58 else { throw JSONParseError.invalid }
                 index += 1; let child = try value()
+                guard !members.contains(where: { $0.key == key }) else { throw JSONParseError.invalid }
                 members.append(.init(key: key, start: memberStart, value: child)); space()
-                if index < bytes.count && bytes[index] == 44 { index += 1 } else { break }
+                if index < bytes.count && bytes[index] == 44 {
+                    index += 1; space()
+                    guard index < bytes.count, bytes[index] != 125 else { throw JSONParseError.invalid }
+                } else { break }
             }
             guard index < bytes.count, bytes[index] == 125 else { throw JSONParseError.invalid }
             index += 1; return JSONNode(start: start, end: index, members: members, elements: nil)
@@ -252,7 +156,10 @@ private struct JSONRanges {
             index += 1; space(); var elements: [JSONNode] = []
             while index < bytes.count && bytes[index] != 93 {
                 elements.append(try value()); space()
-                if index < bytes.count && bytes[index] == 44 { index += 1 } else { break }
+                if index < bytes.count && bytes[index] == 44 {
+                    index += 1; space()
+                    guard index < bytes.count, bytes[index] != 93 else { throw JSONParseError.invalid }
+                } else { break }
             }
             guard index < bytes.count, bytes[index] == 93 else { throw JSONParseError.invalid }
             index += 1; return JSONNode(start: start, end: index, members: nil, elements: elements)
