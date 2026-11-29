@@ -88,20 +88,60 @@ struct SessionReconciliationTests {
         }
     }
 
-    @Test func anEqualClaimantDoesNotDisplaceTheCurrentBinding() {
+    @Test(arguments: [false, true])
+    func anEqualClaimantPreservesOnlyTheCurrentProcess(pidReused: Bool) {
         let h = Harness()
         let cwd = "/Users/dev/atlas"
+        let start = h.now
         let currentID = "b0000000-0000-0000-0000-000000000000"
         let newID = "a0000000-0000-0000-0000-000000000000"
-        h.writeRollout(id: currentID, lines: [Rollout.taskStarted(at: h.now)])
-        h.processes = [RunningProcess(pid: 11, name: "codex", cwd: cwd, startedAt: h.now)]
+        let current = h.writeRollout(id: currentID, lines: [Rollout.taskStarted(at: start)])
+        h.processes = [RunningProcess(pid: 11, name: "codex", cwd: cwd, startedAt: start)]
         let engine = h.engine()
         #expect(engine.refresh().sessions.first?.terminalPID == 11)
 
-        h.writeRollout(id: newID, lines: [Rollout.taskStarted(at: h.now)])
+        if pidReused {
+            h.advance(1)
+            h.processes[0].startedAt = h.now
+            h.append([Rollout.taskStarted(at: h.now)], to: current)
+        }
+        h.writeRollout(id: newID, at: start, lines: [Rollout.taskStarted(at: h.now)])
         let rows = engine.refresh().sessions
-        #expect(rows.first { $0.sourceSessionID == currentID }?.terminalPID == 11)
-        #expect(rows.first { $0.sourceSessionID == newID }?.state == .ended)
+        let bound = pidReused ? newID : currentID
+        let ended = pidReused ? currentID : newID
+        #expect(rows.first { $0.sourceSessionID == bound }?.terminalPID == 11)
+        #expect(rows.first { $0.sourceSessionID == ended }?.state == .ended)
+    }
+
+    @Test func recoveryFillsTheNewlyAvailableSlotWhenAProcessChangesDirectory() {
+        let h = Harness()
+        let oldCwd = "/Users/dev/atlas"
+        let newCwd = "/Users/dev/other"
+        let oldStart = h.now.addingTimeInterval(-3 * 24 * 3600)
+        let recentStart = oldStart.addingTimeInterval(120)
+        let olderID = "a0000000-0000-0000-0000-000000000000"
+        let newerID = "b0000000-0000-0000-0000-000000000000"
+        let recentID = "c0000000-0000-0000-0000-000000000000"
+        let recent = h.writeRollout(id: recentID, cwd: oldCwd, at: recentStart, lines: [Rollout.taskStarted(at: recentStart)])
+        h.append([Rollout.taskStarted(at: h.now)], to: recent)
+        h.writeRollout(id: olderID, cwd: newCwd, at: oldStart, lines: [Rollout.taskStarted(at: oldStart)])
+        let newerStart = oldStart.addingTimeInterval(60)
+        h.writeRollout(id: newerID, cwd: newCwd, at: newerStart, lines: [Rollout.taskStarted(at: newerStart)])
+        h.processes = [RunningProcess(pid: 11, name: "codex", cwd: oldCwd, startedAt: oldStart)]
+        let engine = h.engine()
+        #expect(engine.refresh().sessions.first?.terminalPID == 11)
+
+        h.processes[0].cwd = newCwd
+        h.processes.append(contentsOf: [
+            RunningProcess(pid: 22, name: "codex", cwd: newCwd, startedAt: oldStart.addingTimeInterval(300)),
+            RunningProcess(pid: 33, name: "codex", cwd: oldCwd, startedAt: recentStart.addingTimeInterval(100)),
+        ])
+        for _ in 0..<2 {
+            let rows = engine.refresh().sessions
+            #expect(rows.first { $0.sourceSessionID == olderID }?.terminalPID == 11)
+            #expect(rows.first { $0.sourceSessionID == newerID }?.terminalPID == 22)
+            #expect(rows.first { $0.sourceSessionID == recentID }?.terminalPID == 33)
+        }
     }
 
     @Test(arguments: [(nil, false, false), ("/tmp/changed", false, false), (nil, true, true)]

@@ -348,14 +348,16 @@ struct SessionProcesses {
         next.observations = [:]
         var bindings = bind(observations.values)
         var recovered: Set<String> = []
-        if !files.isEmpty {
+        var owned = Set(observations.values.map { SourceSessionIdentity($0.row) })
+        let newestFirst = files.sorted { ($0.modified, $0.id) > ($1.modified, $1.id) }
+        while !newestFirst.isEmpty {
             let assigned = Set(bindings.values.map(\.pid))
             var available = byLocation.mapValues { processes in
                 processes.count { !assigned.contains($0.pid) }
             }.filter { $0.value > 0 }
-            var owned = Set(observations.values.map { SourceSessionIdentity($0.row) })
-            // Limit historical reads to available slots, then match the admitted rows together.
-            for file in files.sorted(by: { ($0.modified, $0.id) > ($1.modified, $1.id) }) {
+            let alreadyRecovered = recovered.count
+            // A rematch can free a slot in a different directory when a process has moved.
+            for file in newestFirst {
                 guard !available.isEmpty else { break }
                 guard available.keys.contains(where: { $0.source == file.product.rawValue }),
                       !owned.contains(file.identity), next.admitsFile(file.identity, modified: file.modified),
@@ -369,7 +371,8 @@ struct SessionProcesses {
                 owned.insert(file.identity)
                 available[location] = slots > 1 ? slots - 1 : nil
             }
-            if !recovered.isEmpty { bindings = bind(observations.values) }
+            guard recovered.count > alreadyRecovered else { break }
+            bindings = bind(observations.values)
         }
         next.records = observations.compactMapValues { observation in
             let binding = bindings[observation.row.id]
@@ -414,7 +417,8 @@ struct SessionProcesses {
                 let start = row.sourceStartedAt ?? row.started
                 let distance = Self.distance(process, from: start)
                 pairs.append(Pair(session: row.id, sessionID: row.sourceSessionID ?? row.id, process: process,
-                    explicit: hook?.event.pid != nil, distance: distance, incumbent: observation.previous?.boundPid == process.pid))
+                    explicit: hook?.event.pid != nil, distance: distance,
+                    incumbent: remembered?.pid == process.pid && observation.previous?.boundPid == process.pid))
             }
         }
 
