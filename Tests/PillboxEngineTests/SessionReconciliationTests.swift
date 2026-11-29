@@ -63,6 +63,47 @@ struct SessionReconciliationTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func recoveredAndRecentBindingsStayStable(tied: Bool) {
+        let h = Harness()
+        let cwd = "/Users/dev/atlas"
+        let oldStart = h.now.addingTimeInterval(-3 * 24 * 3600)
+        let recentStart = oldStart.addingTimeInterval(tied ? 0 : 60)
+        let recoveredID = "a0000000-0000-0000-0000-000000000000"
+        let recentID = "b0000000-0000-0000-0000-000000000000"
+        h.writeRollout(id: recoveredID, at: oldStart, lines: [Rollout.taskStarted(at: oldStart)])
+        let recent = h.writeRollout(id: recentID, at: recentStart, lines: [Rollout.taskStarted(at: recentStart)])
+        h.append([Rollout.taskStarted(at: h.now)], to: recent)
+        h.processes = [
+            RunningProcess(pid: 22, name: "codex", cwd: cwd, startedAt: recentStart.addingTimeInterval(tied ? 0 : 120)),
+            RunningProcess(pid: 11, name: "codex", cwd: cwd, startedAt: oldStart),
+        ]
+        let engine = h.engine()
+
+        for refresh in 1...5 {
+            let rows = engine.refresh().sessions
+            #expect(rows.count == 2, "Refresh \(refresh)")
+            #expect(rows.first { $0.sourceSessionID == recoveredID }?.terminalPID == 11, "Refresh \(refresh)")
+            #expect(rows.first { $0.sourceSessionID == recentID }?.terminalPID == 22, "Refresh \(refresh)")
+        }
+    }
+
+    @Test func anEqualClaimantDoesNotDisplaceTheCurrentBinding() {
+        let h = Harness()
+        let cwd = "/Users/dev/atlas"
+        let currentID = "b0000000-0000-0000-0000-000000000000"
+        let newID = "a0000000-0000-0000-0000-000000000000"
+        h.writeRollout(id: currentID, lines: [Rollout.taskStarted(at: h.now)])
+        h.processes = [RunningProcess(pid: 11, name: "codex", cwd: cwd, startedAt: h.now)]
+        let engine = h.engine()
+        #expect(engine.refresh().sessions.first?.terminalPID == 11)
+
+        h.writeRollout(id: newID, lines: [Rollout.taskStarted(at: h.now)])
+        let rows = engine.refresh().sessions
+        #expect(rows.first { $0.sourceSessionID == currentID }?.terminalPID == 11)
+        #expect(rows.first { $0.sourceSessionID == newID }?.state == .ended)
+    }
+
     @Test(arguments: [(nil, false, false), ("/tmp/changed", false, false), (nil, true, true)]
         as [(String?, Bool, Bool)])
     func boundSessionEndsAfterCutoff(cwd: String?, unreadableStart: Bool, reusedPID: Bool) throws {
