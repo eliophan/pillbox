@@ -3,6 +3,35 @@ import Testing
 @testable import PillboxEngine
 
 struct SessionReconciliationTests {
+    @Test(arguments: [Product.codex, .claude])
+    func coldStartBindsOnlyTheNewestOldFileInTheProcessDirectory(product: Product) {
+        let h = Harness()
+        let cwd = "/Users/dev/atlas"
+        let newest = h.now.addingTimeInterval(-3 * 24 * 3600)
+        let older = newest.addingTimeInterval(-60)
+        let unrelated = newest.addingTimeInterval(60)
+        let expected: URL
+        let engine: Engine
+        if product == .codex {
+            h.writeRollout(id: "older", at: older, lines: [Rollout.taskStarted(at: older)])
+            h.writeRollout(id: "unrelated", cwd: "/tmp/other", at: unrelated, lines: [Rollout.taskStarted(at: unrelated)])
+            expected = h.writeRollout(id: "newest", at: newest, lines: [Rollout.taskStarted(at: newest)])
+            engine = h.engine()
+        } else {
+            h.writeTranscript(id: "older", at: older, lines: [Transcript().prompt("Older", at: older)])
+            h.writeTranscript(id: "unrelated", cwd: "/tmp/other", at: unrelated,
+                              lines: [Transcript(cwd: "/tmp/other").prompt("Other", at: unrelated)])
+            expected = h.writeTranscript(id: "newest", at: newest, lines: [Transcript().prompt("Newest", at: newest)])
+            engine = h.claudeEngine()
+        }
+        h.processes = [RunningProcess(pid: 42, name: product.rawValue, cwd: cwd, startedAt: older)]
+
+        let rows = engine.refresh().sessions
+        #expect(rows.count == 1)
+        #expect(rows.first?.id.hasSuffix("/" + expected.lastPathComponent) == true)
+        #expect(rows.first?.state == .working && rows.first?.terminalPID == 42)
+    }
+
     @Test(arguments: [false, true])
     func bindingsAreRecomputedWhenACloserSessionAppears(twoProcesses: Bool) throws {
         let h = Harness()

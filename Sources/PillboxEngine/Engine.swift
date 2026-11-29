@@ -126,19 +126,28 @@ public final class Engine: @unchecked Sendable {
             guard let process = record.boundProcess, processSnapshot.liveBinding(for: process) != nil else { return nil }
             return record.observation.id
         })
-        let raw = sources
-            .flatMap { source in
-                let sessions = source.sessions(in: refreshEnvironment)
-                if case .pairingRequired(let product) = source.health() { pairing.append(product) }
-                return sessions
+        var olderFiles: [OlderSessionFile] = []
+        let terminalProducts = processSnapshot.terminalProducts
+        let raw = sources.flatMap { source in
+            let sessions: [AgentSession]
+            if let source = source as? any FileSessionSource {
+                let observations = source.observations(in: refreshEnvironment, terminalProducts: terminalProducts)
+                sessions = observations.rows
+                olderFiles.append(contentsOf: observations.olderFiles)
+            } else {
+                sessions = source.sessions(in: refreshEnvironment)
             }
+            if case .pairingRequired(let product) = source.health() { pairing.append(product) }
+            return sessions
+        }
         let suppressed = environment.suppressExpansion()
         let hooks = lock.withLock {
             let hooks = pendingHooks
             pendingHooks.removeAll()
             return hooks
         }
-        let next = reconcile(previous, sourceObservations: raw, hooks: hooks, processSnapshot: processSnapshot, now: now)
+        var next = reconcile(previous, sourceObservations: raw, hooks: hooks, processSnapshot: processSnapshot, now: now)
+        processSnapshot.recoverUnboundSessions(in: &next, previous: previous, from: olderFiles, now: now)
 
         lock.lock()
         defer { lock.unlock() }
