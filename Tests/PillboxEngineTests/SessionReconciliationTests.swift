@@ -63,6 +63,87 @@ struct SessionReconciliationTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func recoveredAndRecentBindingsStayStable(tied: Bool) {
+        let h = Harness()
+        let cwd = "/Users/dev/atlas"
+        let oldStart = h.now.addingTimeInterval(-3 * 24 * 3600)
+        let recentStart = oldStart.addingTimeInterval(tied ? 0 : 60)
+        let recoveredID = "a0000000-0000-0000-0000-000000000000"
+        let recentID = "b0000000-0000-0000-0000-000000000000"
+        h.writeRollout(id: recoveredID, at: oldStart, lines: [Rollout.taskStarted(at: oldStart)])
+        let recent = h.writeRollout(id: recentID, at: recentStart, lines: [Rollout.taskStarted(at: recentStart)])
+        h.append([Rollout.taskStarted(at: h.now)], to: recent)
+        h.processes = [
+            RunningProcess(pid: 22, name: "codex", cwd: cwd, startedAt: recentStart.addingTimeInterval(tied ? 0 : 120)),
+            RunningProcess(pid: 11, name: "codex", cwd: cwd, startedAt: oldStart),
+        ]
+        let engine = h.engine()
+
+        for refresh in 1...5 {
+            let rows = engine.refresh().sessions
+            #expect(rows.count == 2, "Refresh \(refresh)")
+            #expect(rows.first { $0.sourceSessionID == recoveredID }?.terminalPID == 11, "Refresh \(refresh)")
+            #expect(rows.first { $0.sourceSessionID == recentID }?.terminalPID == 22, "Refresh \(refresh)")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func anEqualClaimantPreservesOnlyTheCurrentProcess(pidReused: Bool) {
+        let h = Harness()
+        let cwd = "/Users/dev/atlas"
+        let start = h.now
+        let currentID = "b0000000-0000-0000-0000-000000000000"
+        let newID = "a0000000-0000-0000-0000-000000000000"
+        let current = h.writeRollout(id: currentID, lines: [Rollout.taskStarted(at: start)])
+        h.processes = [RunningProcess(pid: 11, name: "codex", cwd: cwd, startedAt: start)]
+        let engine = h.engine()
+        #expect(engine.refresh().sessions.first?.terminalPID == 11)
+
+        if pidReused {
+            h.advance(1)
+            h.processes[0].startedAt = h.now
+            h.append([Rollout.taskStarted(at: h.now)], to: current)
+        }
+        h.writeRollout(id: newID, at: start, lines: [Rollout.taskStarted(at: h.now)])
+        let rows = engine.refresh().sessions
+        let bound = pidReused ? newID : currentID
+        let ended = pidReused ? currentID : newID
+        #expect(rows.first { $0.sourceSessionID == bound }?.terminalPID == 11)
+        #expect(rows.first { $0.sourceSessionID == ended }?.state == .ended)
+    }
+
+    @Test func recoveryFillsTheNewlyAvailableSlotWhenAProcessChangesDirectory() {
+        let h = Harness()
+        let oldCwd = "/Users/dev/atlas"
+        let newCwd = "/Users/dev/other"
+        let oldStart = h.now.addingTimeInterval(-3 * 24 * 3600)
+        let recentStart = oldStart.addingTimeInterval(120)
+        let olderID = "a0000000-0000-0000-0000-000000000000"
+        let newerID = "b0000000-0000-0000-0000-000000000000"
+        let recentID = "c0000000-0000-0000-0000-000000000000"
+        let recent = h.writeRollout(id: recentID, cwd: oldCwd, at: recentStart, lines: [Rollout.taskStarted(at: recentStart)])
+        h.append([Rollout.taskStarted(at: h.now)], to: recent)
+        h.writeRollout(id: olderID, cwd: newCwd, at: oldStart, lines: [Rollout.taskStarted(at: oldStart)])
+        let newerStart = oldStart.addingTimeInterval(60)
+        h.writeRollout(id: newerID, cwd: newCwd, at: newerStart, lines: [Rollout.taskStarted(at: newerStart)])
+        h.processes = [RunningProcess(pid: 11, name: "codex", cwd: oldCwd, startedAt: oldStart)]
+        let engine = h.engine()
+        #expect(engine.refresh().sessions.first?.terminalPID == 11)
+
+        h.processes[0].cwd = newCwd
+        h.processes.append(contentsOf: [
+            RunningProcess(pid: 22, name: "codex", cwd: newCwd, startedAt: oldStart.addingTimeInterval(300)),
+            RunningProcess(pid: 33, name: "codex", cwd: oldCwd, startedAt: recentStart.addingTimeInterval(100)),
+        ])
+        for _ in 0..<2 {
+            let rows = engine.refresh().sessions
+            #expect(rows.first { $0.sourceSessionID == olderID }?.terminalPID == 11)
+            #expect(rows.first { $0.sourceSessionID == newerID }?.terminalPID == 22)
+            #expect(rows.first { $0.sourceSessionID == recentID }?.terminalPID == 33)
+        }
+    }
+
     @Test(arguments: [(nil, false, false), ("/tmp/changed", false, false), (nil, true, true)]
         as [(String?, Bool, Bool)])
     func boundSessionEndsAfterCutoff(cwd: String?, unreadableStart: Bool, reusedPID: Bool) throws {
@@ -117,5 +198,38 @@ struct SessionReconciliationTests {
         h.append([Rollout.taskStarted(at: h.now)], to: rollout)
         let resumed = try #require(engine.refresh().sessions.first)
         #expect(resumed.id == first.id && resumed.state == .working && resumed.terminalPID == 43)
+    }
+
+    @Test(arguments: [false, true])
+    func approvalReopensEvictedClaudeSessionWithoutAFileChange(processVisible: Bool) throws {
+        let h = Harness()
+        let transcript = Transcript()
+        h.writeTranscript(lines: [transcript.prompt("Start", at: h.now)])
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd, startedAt: h.now)]
+        let engine = h.claudeEngine()
+        #expect(engine.refresh().sessions.first?.state == .working)
+
+        h.advance(1)
+        h.processes = []
+        #expect(engine.refresh().sessions.first?.state == .ended)
+        h.advance(Engine.hideEndedAfter)
+        #expect(engine.refresh().sessions.isEmpty)
+
+        if processVisible {
+            h.processes = [RunningProcess(pid: 43, name: "claude", cwd: transcript.cwd, startedAt: h.now)]
+        }
+        #expect(engine.refresh().sessions.isEmpty)
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "session_id": transcript.sessionId, "cwd": transcript.cwd, "hook_event_name": "PermissionRequest",
+        ])
+        engine.ingest(try #require(HookEvent.from(payload: payload, source: "claude")))
+        for _ in 0..<2 {
+            let rows = engine.refresh().sessions
+            #expect(rows.count == 1)
+            let resumed = try #require(rows.first)
+            #expect(resumed.sourceSessionID == transcript.sessionId)
+            #expect(resumed.state == .needsYou(.approval))
+            #expect(resumed.terminalPID == (processVisible ? 43 : nil))
+        }
     }
 }

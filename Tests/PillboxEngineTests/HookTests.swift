@@ -73,7 +73,10 @@ struct HookTests {
 
 @Suite("Hook executable", .serialized)
 struct HookExecutableTests {
-    func runHook(socketPath: String) throws -> (Int32, TimeInterval) {
+    func runHook(
+        socketPath: String,
+        payload: Data = Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"PermissionRequest"}"#.utf8)
+    ) throws -> (Int32, TimeInterval) {
         let process = Process()
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         process.executableURL = root.appendingPathComponent(".build/debug/pillbox-hook")
@@ -85,7 +88,7 @@ struct HookExecutableTests {
         process.standardInput = input
         let start = Date()
         try process.run()
-        input.fileHandleForWriting.write(Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"PermissionRequest"}"#.utf8))
+        input.fileHandleForWriting.write(payload)
         try input.fileHandleForWriting.close()
         process.waitUntilExit()
         return (process.terminationStatus, Date().timeIntervalSince(start))
@@ -204,6 +207,51 @@ struct HookExecutableTests {
         #expect(received.semaphore.wait(timeout: .now() + 1) == .success)
         #expect(received.event?.sessionId == "abc")
         #expect(received.event?.state == .needsYou(.approval))
+    }
+
+    @Test(arguments: [false, true])
+    func longWorkingDirectoryDeliversApproval(usesSessionIDOnly: Bool) throws {
+        let h = Harness()
+        let component = String(repeating: usesSessionIDOnly ? "🐈‍⬛" : "p", count: 8)
+        let cwd = "/" + String(repeating: component + "/", count: 41)
+        #expect(cwd.count == 370)
+        if !usesSessionIDOnly {
+            h.processes = [RunningProcess(pid: 42, name: "claude", cwd: cwd, startedAt: h.now)]
+        }
+        let engine = h.claudeEngine()
+        let path = "/tmp/pb-\(UUID().uuidString).sock"
+        let received = expectationBox()
+        let listener = try #require(HookSocket.listen(path: path) { event in
+            engine.ingest(event)
+            received.set(event)
+        })
+        defer { listener.cancel() }
+        var input: [String: Any] = [
+            "session_id": "abc", "cwd": cwd, "hook_event_name": "PermissionRequest",
+            "title": "a" + String(repeating: "\u{301}", count: 1500),
+        ]
+        if usesSessionIDOnly { input["pid"] = 42 }
+        let payload = try JSONSerialization.data(withJSONObject: input)
+        let (status, _) = try runHook(socketPath: path, payload: payload)
+        #expect(status == 0)
+        #expect(received.semaphore.wait(timeout: .now() + 1) == .success)
+        let event = try #require(received.event)
+        #expect(try JSONEncoder().encode(event).count <= 1800)
+        #expect(event.sessionId == "abc")
+        #expect(event.cwd == (usesSessionIDOnly ? "" : cwd))
+        #expect(event.title == nil)
+        #expect(event.pid == nil)
+
+        let row = try #require(engine.refresh().sessions.first)
+        #expect(row.state == .needsYou(.approval))
+        #expect(row.terminalPID == (usesSessionIDOnly ? nil : 42))
+        if usesSessionIDOnly {
+            #expect(row.project == nil)
+            h.advance(Engine.appInactivityEnd - 1)
+            #expect(engine.refresh().sessions.first?.state == .needsYou(.approval))
+            h.advance(1)
+            #expect(engine.refresh().sessions.first?.state == .ended)
+        }
     }
 
     @Test func deliversLongTitleTruncated() throws {

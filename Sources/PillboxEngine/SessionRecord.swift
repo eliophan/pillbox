@@ -35,7 +35,7 @@ struct HookObservation {
     func row(started: Date) -> AgentSession {
         AgentSession(
             id: rowID, product: Product(rawValue: event.source) ?? .other(event.source), host: .terminal,
-            project: URL(fileURLWithPath: event.cwd).lastPathComponent, title: event.title,
+            project: event.cwd.isEmpty ? nil : URL(fileURLWithPath: event.cwd).lastPathComponent, title: event.title,
             state: event.state ?? .working, started: started, changed: received,
             sourceSessionID: event.sessionId, sourceCwd: event.cwd
         )
@@ -75,6 +75,7 @@ struct SessionRecord {
 struct SessionReconciliation {
     var records: [String: SessionRecord] = [:]
     var evictedFiles: [SourceSessionIdentity: Date] = [:]
+    fileprivate var observations: [String: ReconcileObservation] = [:]
 
     func admitsFile(_ identity: SourceSessionIdentity, modified: Date) -> Bool {
         evictedFiles[identity].map { modified > $0 } ?? true
@@ -162,19 +163,20 @@ func reconcile(
         let previous = records[row.id] ?? hook.flatMap { records[$0.rowID] }
         observations[row.id] = ReconcileObservation(row, hook: applied, previous: previous, pending: pendingHooks, now: now)
     }
-    for hook in hooks.values where next.evictedFiles[hook.identity] == nil {
+    for hook in hooks.values {
         let previous = records[hook.rowID]
+        let tombstoned = next.evictedFiles[hook.identity] != nil
+        if tombstoned, previous == nil {
+            guard pendingHooks[hook.identity] != nil, hook.event.state != .ended else { continue }
+        }
         let row = hook.row(started: previous?.observation.started ?? hook.received)
         for attributed in processes.attribute([row]) {
-            observations[row.id] = ReconcileObservation(attributed, hook: hook, previous: previous, pending: pendingHooks, now: now)
+            observations[row.id] = ReconcileObservation(attributed, hook: hook, previous: previous, pending: pendingHooks,
+                now: now, awaitsResumedProcess: tombstoned && previous?.lastBoundProcess == nil)
         }
     }
 
-    let bindings = processes.bind(observations.values)
-    next.records = observations.compactMapValues { observation in
-        let binding = bindings[observation.row.id]
-        return observation.record(binding: binding, processes: processes, now: now)
-    }
+    next.observations = observations
     return next
 }
 
@@ -185,12 +187,14 @@ private struct ReconcileObservation {
     let fileActivity: Date?
     let lastActivity: Date
     let hasNewActivity: Bool
+    let awaitsResumedProcess: Bool
 
     init(_ row: AgentSession, hook: HookObservation?, previous: SessionRecord?,
-         pending: [SourceSessionIdentity: HookObservation], now: Date) {
+         pending: [SourceSessionIdentity: HookObservation], now: Date, awaitsResumedProcess: Bool = false) {
         self.row = row
         self.hook = hook
         self.previous = previous
+        self.awaitsResumedProcess = awaitsResumedProcess
         if let hook, let state = hook.event.state {
             self.row.state = state
             self.row.changed = hook.received
@@ -204,6 +208,7 @@ private struct ReconcileObservation {
 
     var tracksProcess: Bool {
         guard row.host == .terminal else { return false }
+        if hook?.rowID == row.id, row.sourceCwd == "" { return false }
         if hook?.event.pid != nil || previous?.lastBoundProcess != nil { return true }
         guard row.sourceCwd != nil else { return false }
         return row.lastFileActivity != nil || (hook?.rowID == row.id && Provider(rawValue: row.product.rawValue) != nil)
@@ -216,7 +221,7 @@ private struct ReconcileObservation {
 
     func record(binding: RunningProcess?, processes: SessionProcesses, now: Date) -> SessionRecord? {
         let endedAt: Date?
-        if row.state == .ended || tracksProcess && binding == nil {
+        if row.state == .ended || tracksProcess && binding == nil && !awaitsResumedProcess {
             if let ended = previous?.phase.endedAt, !hasNewActivity {
                 endedAt = ended
             } else {
@@ -224,7 +229,7 @@ private struct ReconcileObservation {
                 endedAt = previous?.lastBoundProcess == nil && previous?.phase.endedAt == nil
                     ? min(lastActivity, now) : now
             }
-        } else if usesInactivity && !processes.hasT3Process(row) {
+        } else if (usesInactivity || awaitsResumedProcess && binding == nil) && !processes.hasT3Process(row) {
             let timeout = (fileActivity ?? lastActivity).addingTimeInterval(Engine.appInactivityEnd)
             endedAt = now >= timeout ? timeout : nil
         } else {
@@ -249,9 +254,11 @@ struct SessionProcesses {
 
     private struct Pair {
         let session: String
+        let sessionID: String
         let process: RunningProcess
         let explicit: Bool
         let distance: TimeInterval
+        let incumbent: Bool
     }
 
     private let byPID: [Int32: RunningProcess]
@@ -337,32 +344,40 @@ struct SessionProcesses {
     func recoverUnboundSessions(
         in next: inout SessionReconciliation, from files: [OlderSessionFile], now: Date
     ) {
-        let assigned = Set(next.records.values.compactMap(\.boundPid))
-        var available = byLocation.compactMapValues { processes -> [RunningProcess]? in
-            let unbound = processes.filter { !assigned.contains($0.pid) }
-            return unbound.isEmpty ? nil : unbound
-        }
-        guard !available.isEmpty else { return }
-        var owned = Set(next.records.values.map { SourceSessionIdentity($0.observation) })
-        for file in files.sorted(by: { ($0.modified, $0.id) > ($1.modified, $1.id) }) {
-            guard available.keys.contains(where: { $0.source == file.product.rawValue }),
-                  !owned.contains(file.identity), next.admitsFile(file.identity, modified: file.modified),
-                  let (cwd, marker) = file.location(), host(for: file.identity, marker: marker) == .terminal else { continue }
-            let location = Location(source: file.product.rawValue, cwd: cwd)
-            guard var candidates = available[location], let raw = file.load(), raw.sourceCwd == cwd,
-                  host(for: file.identity, marker: raw.sourceMarker) == .terminal, raw.state != .ended else { continue }
+        var observations = next.observations
+        next.observations = [:]
+        var bindings = bind(observations.values)
+        var recovered: Set<String> = []
+        var owned = Set(observations.values.map { SourceSessionIdentity($0.row) })
+        let newestFirst = files.sorted { ($0.modified, $0.id) > ($1.modified, $1.id) }
+        while !newestFirst.isEmpty {
+            let assigned = Set(bindings.values.map(\.pid))
+            var available = byLocation.mapValues { processes in
+                processes.count { !assigned.contains($0.pid) }
+            }.filter { $0.value > 0 }
+            let alreadyRecovered = recovered.count
+            // A rematch can free a slot in a different directory when a process has moved.
+            for file in newestFirst {
+                guard !available.isEmpty else { break }
+                guard available.keys.contains(where: { $0.source == file.product.rawValue }),
+                      !owned.contains(file.identity), next.admitsFile(file.identity, modified: file.modified),
+                      let (cwd, marker) = file.location(), host(for: file.identity, marker: marker) == .terminal else { continue }
+                let location = Location(source: file.product.rawValue, cwd: cwd)
+                guard let slots = available[location], let raw = file.load(), raw.sourceCwd == cwd,
+                      host(for: file.identity, marker: raw.sourceMarker) == .terminal, raw.state != .ended else { continue }
 
-            let start = raw.sourceStartedAt ?? raw.started
-            guard let index = candidates.indices.min(by: {
-                (Self.distance(candidates[$0], from: start), candidates[$0].pid)
-                    < (Self.distance(candidates[$1], from: start), candidates[$1].pid)
-            }) else { continue }
-            let process = candidates.remove(at: index)
-            let observation = ReconcileObservation(raw, hook: nil, previous: nil, pending: [:], now: now)
-            next.records[raw.id] = observation.record(binding: process, processes: self, now: now)
-            owned.insert(file.identity)
-            available[location] = candidates.isEmpty ? nil : candidates
-            if available.isEmpty { break }
+                observations[raw.id] = ReconcileObservation(raw, hook: nil, previous: nil, pending: [:], now: now)
+                recovered.insert(raw.id)
+                owned.insert(file.identity)
+                available[location] = slots > 1 ? slots - 1 : nil
+            }
+            guard recovered.count > alreadyRecovered else { break }
+            bindings = bind(observations.values)
+        }
+        next.records = observations.compactMapValues { observation in
+            let binding = bindings[observation.row.id]
+            guard binding != nil || !recovered.contains(observation.row.id) else { return nil }
+            return observation.record(binding: binding, processes: self, now: now)
         }
     }
 
@@ -370,7 +385,7 @@ struct SessionProcesses {
         process.startedAt.map { abs($0.timeIntervalSince(start)) } ?? .infinity
     }
 
-    fileprivate func bind(_ observations: Dictionary<String, ReconcileObservation>.Values) -> [String: RunningProcess] {
+    private func bind(_ observations: Dictionary<String, ReconcileObservation>.Values) -> [String: RunningProcess] {
         var pairs: [Pair] = []
         for observation in observations where observation.tracksProcess && observation.row.state != .ended {
             let row = observation.row
@@ -401,18 +416,28 @@ struct SessionProcesses {
             for process in candidates {
                 let start = row.sourceStartedAt ?? row.started
                 let distance = Self.distance(process, from: start)
-                pairs.append(Pair(session: row.id, process: process, explicit: hook?.event.pid != nil, distance: distance))
+                pairs.append(Pair(session: row.id, sessionID: row.sourceSessionID ?? row.id, process: process,
+                    explicit: hook?.event.pid != nil, distance: distance,
+                    incumbent: remembered?.pid == process.pid && observation.previous?.boundPid == process.pid))
             }
         }
 
         pairs.sort { a, b in
             if a.explicit != b.explicit { return a.explicit }
             if a.distance != b.distance { return a.distance < b.distance }
-            if a.session != b.session { return a.session < b.session }
-            return a.process.pid < b.process.pid
+            return (a.sessionID, a.process.pid, a.session) < (b.sessionID, b.process.pid, b.session)
         }
         var assigned: Set<Int32> = []
         var bindings: [String: RunningProcess] = [:]
+        var bestByPID: [Int32: Pair] = [:]
+        for pair in pairs {
+            let pid = pair.process.pid
+            let best = bestByPID[pid, default: pair]
+            bestByPID[pid] = best
+            if pair.incumbent, pair.explicit == best.explicit, pair.distance == best.distance, assigned.insert(pid).inserted {
+                bindings[pair.session] = pair.process
+            }
+        }
         for pair in pairs where bindings[pair.session] == nil && assigned.insert(pair.process.pid).inserted {
             bindings[pair.session] = pair.process
         }

@@ -66,31 +66,31 @@ public enum HookSocket {
 
     public static func send(_ event: HookEvent, path: String = path) {
         let encoder = JSONEncoder()
-        func bounded(_ value: String, bytes: Int) -> String {
-            var result = ""
-            for character in value {
-                let candidate = result + String(character)
-                guard let data = try? encoder.encode(candidate), data.count <= bytes else { break }
-                result = candidate
+        let limit = 1800
+        func encode(cwd: String, title: String?, pid: Int32?) -> Data? {
+            try? encoder.encode(HookEvent(version: event.version, event: event.event, sessionId: event.sessionId,
+                cwd: cwd, source: event.source, title: title, pid: pid))
+        }
+
+        func fittedData() -> Data? {
+            if let full = encode(cwd: event.cwd, title: event.title, pid: event.pid), full.count <= limit {
+                return full
             }
-            return result
+            if let untitled = encode(cwd: event.cwd, title: nil, pid: event.pid), untitled.count <= limit {
+                var title = event.title ?? ""
+                while !title.isEmpty {
+                    title.removeLast()
+                    guard !title.isEmpty else { break }
+                    if let data = encode(cwd: event.cwd, title: title, pid: event.pid), data.count <= limit {
+                        return data
+                    }
+                }
+                return untitled
+            }
+            return encode(cwd: "", title: nil, pid: nil)
         }
-        let id = bounded(event.sessionId, bytes: 256)
-        let cwd = bounded(event.cwd, bytes: 256)
-        let source = bounded(event.source, bytes: 256)
-        let name = bounded(event.event, bytes: 256)
-        var title = event.title
-        func encode(_ title: String?) -> Data? {
-            try? encoder.encode(HookEvent(version: event.version, event: name, sessionId: id,
-                cwd: cwd, source: source, title: title, pid: event.pid))
-        }
-        var data = encode(title)
-        while let current = data, current.count > 1800, var value = title, !value.isEmpty {
-            value.removeLast()
-            title = value.isEmpty ? nil : value
-            data = encode(title)
-        }
-        guard var addr = address(path), let data, data.count <= 1800 else { return }
+
+        guard var addr = address(path), let data = fittedData(), data.count <= limit else { return }
         let fd = socket(AF_UNIX, SOCK_DGRAM, 0)
         guard fd >= 0 else { return }
         defer { close(fd) }
