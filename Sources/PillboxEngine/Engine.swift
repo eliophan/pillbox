@@ -85,13 +85,17 @@ public protocol Presenter: AnyObject {
 }
 
 public final class Engine: @unchecked Sendable {
-    /// Ended sessions disappear this long after their last activity.
+    /// Ended sessions disappear this long after their end is observed.
     public static let hideEndedAfter: TimeInterval = 10 * 60
+    public static let appInactivityEnd: TimeInterval = 30 * 60
 
     private let sources: [any AgentSource]
     private let environment: EngineEnvironment
     private let lock = NSLock()
     private var policy = PresentationPolicy()
+    private var endedAt: [String: Date] = [:]
+    private var acknowledged: [String: Date] = [:]
+    private var currentDone: [String: Date] = [:]
     private var hooks: [String: (HookEvent, Date)] = [:]
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
@@ -116,24 +120,52 @@ public final class Engine: @unchecked Sendable {
                 session.product.rawValue == event.source && (session.id == event.sessionId || session.id.hasSuffix("/\(event.sessionId).jsonl") || session.id.hasSuffix("-\(event.sessionId).jsonl"))
             }) {
                 // A newer passive observation supersedes a hook; retain metadata from the source.
-                if sessions[index].changed > received { hooks.removeValue(forKey: key); continue }
+                if sessions[index].state == .ended || sessions[index].changed > received { hooks.removeValue(forKey: key); continue }
                 sessions[index].state = state
                 sessions[index].changed = received
             } else if let product = Product(rawValue: event.source) {
                 sessions.append(AgentSession(id: event.source + ":hook:" + event.sessionId, product: product, host: .terminal, project: URL(fileURLWithPath: event.cwd).lastPathComponent, title: event.title ?? product.displayName + " session", state: state, started: received, changed: received))
             }
         }
-        let visible = sessions.filter { session in
-                session.state != .ended || now.timeIntervalSince(session.changed) < Self.hideEndedAfter
+        let visible = sessions
+            .compactMap { session -> AgentSession? in
+                var session = session
+                if session.host == .app, let activity = session.lastFileActivity,
+                   now.timeIntervalSince(activity) >= Self.appInactivityEnd {
+                    session.state = .ended
+                    session.changed = activity.addingTimeInterval(Self.appInactivityEnd)
+                }
+                if session.state == .done, acknowledged[session.id] == session.changed { return nil }
+                if session.state != .done { acknowledged.removeValue(forKey: session.id) }
+                if session.state == .ended {
+                    if session.host == .terminal {
+                        let end = endedAt[session.id] ?? now
+                        endedAt[session.id] = end
+                        session.changed = end
+                    }
+                    guard now.timeIntervalSince(session.changed) < Self.hideEndedAfter else { return nil }
+                } else {
+                    endedAt.removeValue(forKey: session.id)
+                }
+                return session
+
             }
             .sorted(by: Self.order)
+        currentDone = Dictionary(visible.filter { $0.state == .done }.map { ($0.id, $0.changed) }, uniquingKeysWith: { _, last in last })
         let presentation = policy.update(sessions: visible, now: now, suppressExpansion: environment.suppressExpansion())
         return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
+    }
+
+    public func acknowledgeDone(_ id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let changed = currentDone[id] { acknowledged[id] = changed }
     }
 
     public func ingest(_ event: HookEvent) {
         guard event.version == 1, event.state != nil, ["claude", "codex"].contains(event.source), !event.sessionId.isEmpty else { return }
         lock.withLock { hooks[event.source + ":" + event.sessionId] = (event, environment.now()) }
+
     }
 
     /// The user opened the panel by clicking the pill or closed it.
