@@ -16,7 +16,7 @@ struct EventCardPanel: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                CardButton(title: "Later", action: onLater)
+                CardButton(title: String(localized: "Later", bundle: .module), action: onLater)
                 CardButton(title: primaryTitle, action: onReview)
             }
         }
@@ -29,7 +29,7 @@ struct EventCardPanel: View {
     }
 
     private var primaryTitle: String {
-        card.events.contains { if case .needsYou = $0.kind { true } else { false } } ? "Review" : "Open"
+        card.events.contains { if case .needsYou = $0.kind { true } else { false } } ? String(localized: "Review", bundle: .module) : String(localized: "Open", bundle: .module)
     }
 }
 
@@ -65,16 +65,16 @@ private struct EventLine: View {
 
     private var phrase: String {
         switch event.kind {
-        case .needsYou(.approval): "Approval needed"
-        case .needsYou(.input): "Waiting for your input"
-        case .done: "Finished"
+        case .needsYou(.approval): String(localized: "Approval needed", bundle: .module)
+        case .needsYou(.input): String(localized: "Waiting for your input", bundle: .module)
+        case .done: String(localized: "Finished", bundle: .module)
         }
     }
 
     private var hostTag: String? {
         switch event.session.host {
-        case .terminal: "Terminal"
-        case .app: "App"
+        case .terminal: String(localized: "Terminal", bundle: .module)
+        case .app: String(localized: "App", bundle: .module)
         case .t3: nil
         }
     }
