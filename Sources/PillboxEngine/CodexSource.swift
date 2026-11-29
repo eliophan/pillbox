@@ -201,19 +201,18 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
     /// Finds the last turn event by reading backwards in growing windows.
     private static func lastTurn(_ handle: FileHandle, size: Int, dates: DateParser) -> Turn? {
         var window = 256 * 1024
-        var resumedAt: Date?
         while true {
             let length = min(window, size)
             let offset = size - length
             try? handle.seek(toOffset: UInt64(offset))
             guard let data = try? handle.read(upToCount: length) else { return nil }
-            resumedAt = nil
+            var batch = ToolBatch()
             var lines = data.split(separator: 0x0A, omittingEmptySubsequences: true)
             if offset > 0, !lines.isEmpty { lines.removeFirst() } // partial first line
             for line in lines.reversed() {
-                if resumedAt == nil, let output = toolOutputAt(line, dates: dates) { resumedAt = output }
+                batch.visit(line, dates: dates)
                 guard var turn = turnEvent(line, dates: dates) else { continue }
-                turn.resumedAt = resumedAt
+                turn.resumedAt = batch.resumedAt
                 return turn
             }
             if offset == 0 || window >= tailLimit { return nil }
@@ -223,17 +222,43 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
 
     private static let markers = ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\""].map { Data($0.utf8) }
 
-    private static let outputMarkers = ["\"function_call_output\"", "\"custom_tool_call_output\""].map { Data($0.utf8) }
+    private static let callIDMarker = Data("\"call_id\"".utf8)
 
-    /// When a tool output was recorded, which Codex only does once the call has run (after any approval).
-    private static func toolOutputAt(_ line: Data, dates: DateParser) -> Date? {
-        guard outputMarkers.contains(where: { line.range(of: $0) != nil }),
-              let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-              object["type"] as? String == "response_item",
-              let payload = object["payload"] as? [String: Any],
-              let kind = payload["type"] as? String, kind == "function_call_output" || kind == "custom_tool_call_output"
-        else { return nil }
-        return dates.parse(object["timestamp"] as? String)
+    /// The latest batch of `function_call` and `custom_tool_call` ids and the outputs recorded for it.
+    /// Codex only records an output once the call has run (after any approval), and parallel calls
+    /// finish separately, so the agent has resumed only once every call in the batch has its output.
+    /// Fed lines newest first, it closes at the output of an earlier call.
+    private struct ToolBatch {
+        private var calls: Set<String> = []
+        private var outputs: [String: Date] = [:]
+        private var closed = false
+
+        mutating func visit(_ line: Data, dates: DateParser) {
+            guard !closed, line.range(of: callIDMarker) != nil,
+                  let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+                  object["type"] as? String == "response_item",
+                  let payload = object["payload"] as? [String: Any],
+                  let kind = payload["type"] as? String, let id = payload["call_id"] as? String
+            else { return }
+            switch kind {
+            case "function_call", "custom_tool_call":
+                calls.insert(id)
+            case "function_call_output", "custom_tool_call_output":
+                if !calls.isEmpty {
+                    closed = true
+                } else if let at = dates.parse(object["timestamp"] as? String) {
+                    outputs[id] = max(at, outputs[id] ?? at)
+                }
+            default:
+                break
+            }
+        }
+
+        /// When the last output for the batch was recorded, once every call has one.
+        var resumedAt: Date? {
+            guard !calls.isEmpty, calls.allSatisfy({ outputs[$0] != nil }) else { return nil }
+            return calls.compactMap { outputs[$0] }.max()
+        }
     }
 
     private static func turnEvent(_ line: Data, dates: DateParser) -> Turn? {

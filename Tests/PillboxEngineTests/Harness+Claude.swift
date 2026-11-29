@@ -51,17 +51,17 @@ struct Transcript {
         record("user", at: at, ["message": ["role": "user", "content": text], "isMeta": meta])
     }
 
-    func toolResult(at: Date) -> String {
+    func toolResult(id: String = "toolu_01", at: Date) -> String {
         record("user", at: at, ["message": [
             "role": "user",
-            "content": [["type": "tool_result", "tool_use_id": "toolu_01", "content": "ok"]],
+            "content": [["type": "tool_result", "tool_use_id": id, "content": "ok"]],
         ] as [String: Any]])
     }
 
     /// An assistant record. Real transcripts write one per content block; only the last has a stop reason.
-    func assistant(stopReason: String?, at: Date, sidechain: Bool = false) -> String {
-        let block: [String: Any] = stopReason == "tool_use"
-            ? ["type": "tool_use", "id": "toolu_01", "name": "Bash", "input": ["command": "ls"]]
+    func assistant(stopReason: String?, toolID: String? = nil, at: Date, sidechain: Bool = false) -> String {
+        let block: [String: Any] = stopReason == "tool_use" || toolID != nil
+            ? ["type": "tool_use", "id": toolID ?? "toolu_01", "name": "Bash", "input": ["command": "ls"]]
             : ["type": "text", "text": "Working on it."]
         return record("assistant", at: at, [
             "isSidechain": sidechain,
