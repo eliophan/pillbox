@@ -6,8 +6,11 @@ public struct HookFileStore {
         public let before: String
         public let after: String
         fileprivate let existed: Bool
+        fileprivate let action: HookInstaller.Action
     }
     public enum StoreError: Error { case changedSincePreview, outsideRoot }
+
+    private struct Origin: Codable { let contents: String? }
 
     private let root: URL
     private let executable: String
@@ -39,7 +42,14 @@ public struct HookFileStore {
             try check(url)
             let existed = FileManager.default.fileExists(atPath: url.path)
             let before = existed ? try String(contentsOf: url, encoding: .utf8) : ""
-            return Change(url: url, before: before, after: try HookInstaller.transform(before, source: source, action: action, executable: executable), existed: existed)
+            var after = try HookInstaller.transform(before, source: source, action: action, executable: executable)
+            let marker = url.appendingPathExtension("pillbox-origin")
+            if action == .uninstall, before != after, after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || after == "{}" {
+                if let data = try? Data(contentsOf: marker), let origin = try? JSONDecoder().decode(Origin.self, from: data) {
+                    after = origin.contents ?? ""
+                } else if after.isEmpty { after = "{}" }
+            }
+            return Change(url: url, before: before, after: after, existed: existed, action: action)
         }
     }
 
@@ -59,14 +69,21 @@ public struct HookFileStore {
         for change in changes where change.before != change.after {
             try check(change.url)
             try manager.createDirectory(at: change.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let marker = change.url.appendingPathExtension("pillbox-origin")
+            if change.action == .install && (!change.existed || change.before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && !manager.fileExists(atPath: marker.path) {
+                try JSONEncoder().encode(Origin(contents: change.existed ? change.before : nil)).write(to: marker, options: .atomic)
+            }
             if change.existed {
                 let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
                 let backup = change.url.appendingPathExtension("\(timestamp).\(UUID().uuidString).bak")
                 try check(backup)
                 try manager.copyItem(at: change.url, to: backup)
             }
-            if change.after.isEmpty { try manager.removeItem(at: change.url) }
-            else { try Data(change.after.utf8).write(to: change.url, options: .atomic) }
+            let origin = (try? Data(contentsOf: marker)).flatMap { try? JSONDecoder().decode(Origin.self, from: $0) }
+            if change.action == .uninstall && change.after.isEmpty && origin?.contents == nil && origin != nil {
+                try manager.removeItem(at: change.url)
+            } else { try Data(change.after.utf8).write(to: change.url, options: .atomic) }
+            if change.action == .uninstall && origin != nil { try manager.removeItem(at: marker) }
         }
     }
 }
