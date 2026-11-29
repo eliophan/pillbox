@@ -55,6 +55,9 @@ enum Provider: String {
     var tint: Color { self == .claude ? Color(red: 0.85, green: 0.47, blue: 0.34) : Color(red: 0.35, green: 0.55, blue: 0.95) }
 }
 
+/// Why an agent is waiting on you (T3 Code Bar vocabulary).
+enum NeedKind { case approval, input }
+
 enum SessionState {
     case working, needsYou, done
     var label: String {
@@ -87,6 +90,7 @@ struct Session: Identifiable, Equatable {
     var project: String
     var title: String
     var state: SessionState
+    var need: NeedKind = .approval
     var started: Date
     var changed: Date = .now
 }
@@ -171,11 +175,12 @@ final class Store: ObservableObject {
 
     // MARK: simulated agent events
 
-    func simulateNeedsYou() {
+    func simulateNeedsYou(_ kind: NeedKind = .approval) {
         guard let i = sessions.firstIndex(where: { $0.state == .working }) else { lastAction = "No working session to block"; return }
         sessions[i].state = .needsYou
+        sessions[i].need = kind
         sessions[i].changed = .now
-        log(sessions[i], "\(sessions[i].host.rawValue) needs approval in \(sessions[i].project)")
+        log(sessions[i], "\(sessions[i].host.rawValue) needs \(kind == .approval ? "approval" : "input") in \(sessions[i].project)")
         autoExpand(sessions[i].id, seconds: 8)
     }
 

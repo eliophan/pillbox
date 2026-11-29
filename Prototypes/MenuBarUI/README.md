@@ -6,7 +6,7 @@ This prototype answers one question: what should the Pillbox pill and panel look
 swift run --package-path Prototypes/MenuBarUI
 ```
 
-v2 is a single design. It combines the capsule pill from variant A with the list panel from variant B and uses the Live Activity style. Sessions are grouped by product: Claude, Codex, and T3 Code. Logos come from the real icons of the apps installed on this Mac.
+v3 is a single design for coding agents. It combines the capsule pill from variant A with the list panel from variant B. Sessions are grouped by product (Claude, Codex, T3 Code), and the states use T3 Code Bar's vocabulary: Working (spinning dashed ring), Approval (shield), Input (bubble), and Done (check).
 
 The pill has four states:
 - One product: logo + "3 working".

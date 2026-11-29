@@ -63,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Screenshot hooks for verification
         let args = CommandLine.arguments
         if args.contains("--solo") { store.soloClaude() }
+        if args.contains("--input") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.store.simulateNeedsYou(.input) } }
         if args.contains("--done") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.store.simulateDone() } }
         if args.contains("--needs-you") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.store.simulateNeedsYou() } }
         if args.contains("--open") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.store.panel = .manual } }
@@ -127,7 +128,8 @@ struct ControlBar: View {
                 Button("Mixed") { store.reset() }
                 Button("Claude only") { store.soloClaude() }
                 Divider().frame(height: 18)
-                Button("Needs you") { store.simulateNeedsYou() }
+                Button("Approval") { store.simulateNeedsYou(.approval) }
+                Button("Input") { store.simulateNeedsYou(.input) }
                 Button("Done") { store.simulateDone() }
                 Button("Approve") { store.resolveNeedsYou() }
                 Button("+ Session") { store.addSession() }
