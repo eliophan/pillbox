@@ -34,8 +34,8 @@ public struct HookEvent: Codable, Sendable {
         case "Notification" where source == "claude":
             switch obj["notification_type"] as? String {
             case "permission_prompt": event = "approval"
-            case "idle_prompt", "elicitation_dialog", "agent_needs_input": event = "input"
-            default: return nil
+            case "elicitation_dialog", "agent_needs_input": event = "input"
+            default: return nil // idle_prompt arrives ~60 s after every finished turn; Stop already marked it done
             }
         case "Stop": event = "done"
         case "SessionEnd" where source == "claude": event = "ended"

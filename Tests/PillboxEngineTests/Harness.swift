@@ -135,22 +135,23 @@ enum Rollout {
         json(["timestamp": iso(at), "type": "event_msg", "payload": ["type": "token_count", "info": NSNull()] as [String: Any]])
     }
 
-    static func functionCall(at: Date) -> String {
+    /// `custom` selects the custom tool variant.
+    static func functionCall(id: String = "call_01", at: Date, custom: Bool = false) -> String {
         json([
             "timestamp": iso(at), "type": "response_item",
-            "payload": [
-                "type": "function_call", "name": "exec_command", "call_id": "call_01",
-                "arguments": "{\"cmd\":\"ls\"}", "status": "completed",
-            ] as [String: Any],
+            "payload": custom
+                ? ["type": "custom_tool_call", "name": "apply_patch", "call_id": id, "input": "*** Begin Patch", "status": "completed"]
+                : ["type": "function_call", "name": "exec_command", "call_id": id,
+                   "arguments": "{\"cmd\":\"ls\"}", "status": "completed"] as [String: Any],
         ])
     }
 
     /// The output record Codex writes once a call has run; `custom` selects the custom tool variant.
-    static func toolOutput(at: Date, custom: Bool = false) -> String {
+    static func toolOutput(id: String = "call_01", at: Date, custom: Bool = false) -> String {
         json([
             "timestamp": iso(at), "type": "response_item",
             "payload": [
-                "type": custom ? "custom_tool_call_output" : "function_call_output", "call_id": "call_01",
+                "type": custom ? "custom_tool_call_output" : "function_call_output", "call_id": id,
                 "output": [["type": "input_text", "text": "ok"]],
             ] as [String: Any],
         ])

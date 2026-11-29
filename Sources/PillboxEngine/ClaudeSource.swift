@@ -225,7 +225,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             var tail = Tail()
             var last: (working: Bool, at: Date)?
             var promptAt: Date?
-            var resumedAt: Date?
+            var batch = ToolBatch()
             for line in lines.reversed() {
                 guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
                 if tail.customTitle == nil, object["type"] as? String == "custom-title",
@@ -233,9 +233,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
                     tail.customTitle = title
                 }
                 if last == nil, let end = turnRecord(object, dates: dates) { last = end }
-                if promptAt == nil, resumedAt == nil, isToolResult(object) {
-                    resumedAt = dates.parse(object["timestamp"] as? String)
-                }
+                if promptAt == nil { batch.visit(object, dates: dates) }
                 if promptAt == nil, humanPrompt(object) != nil || isInterrupt(object) {
                     promptAt = dates.parse(object["timestamp"] as? String)
                 }
@@ -243,7 +241,10 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             }
             // A finished turn needs no prompt time; a working turn that starts before the window grows it.
             if let last, promptAt != nil || !last.working || offset == 0 || window >= tailLimit {
-                tail.turn = Turn(working: last.working, at: last.at, promptAt: promptAt ?? last.at, resumedAt: resumedAt)
+                tail.turn = Turn(
+                    working: last.working, at: last.at, promptAt: promptAt ?? last.at,
+                    resumedAt: batch.resumedAt(startReached: offset == 0)
+                )
                 return tail
             }
             if offset == 0 || window >= tailLimit { return tail }
@@ -267,12 +268,46 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
         return (working: true, at: at)
     }
 
-    /// A main-thread user record carrying a tool result, which the agent only receives after it resumes.
-    private static func isToolResult(_ object: [String: Any]) -> Bool {
-        guard object["type"] as? String == "user", object["isSidechain"] as? Bool != true,
-              let message = object["message"] as? [String: Any], let content = message["content"] as? [[String: Any]]
-        else { return false }
-        return content.contains { $0["type"] as? String == "tool_result" }
+    /// The latest assistant batch of main-thread `tool_use` ids and the results that came back for it.
+    /// Claude Code runs some tools in parallel, so one result does not mean the agent resumed; it
+    /// has resumed only once every call in the batch has its result.
+    /// Fed records newest first, it closes at the user record before the batch.
+    private struct ToolBatch {
+        private var calls: Set<String> = []
+        private var results: [String: Date] = [:]
+        private var sawAssistant = false
+        private var closed = false
+
+        mutating func visit(_ object: [String: Any], dates: DateParser) {
+            guard !closed, let type = object["type"] as? String, type == "user" || type == "assistant",
+                  object["isSidechain"] as? Bool != true, object["isMeta"] as? Bool != true,
+                  let message = object["message"] as? [String: Any]
+            else { return }
+            let blocks = message["content"] as? [[String: Any]] ?? []
+            if type == "assistant" {
+                sawAssistant = true
+                for block in blocks where block["type"] as? String == "tool_use" {
+                    if let id = block["id"] as? String { calls.insert(id) }
+                }
+                return
+            }
+            if let text = message["content"] as? String, text.hasPrefix("<") { return } // local command output
+            let toolResults = blocks.filter { $0["type"] as? String == "tool_result" }
+            if sawAssistant || toolResults.isEmpty {
+                closed = true
+                return
+            }
+            let at = dates.parse(object["timestamp"] as? String)
+            for block in toolResults {
+                if let id = block["tool_use_id"] as? String, let at { results[id] = max(at, results[id] ?? at) }
+            }
+        }
+
+        /// When the last result for the batch landed, once every call has one and the whole batch was seen.
+        func resumedAt(startReached: Bool) -> Date? {
+            guard closed || startReached, !calls.isEmpty, calls.allSatisfy({ results[$0] != nil }) else { return nil }
+            return calls.compactMap { results[$0] }.max()
+        }
     }
 
     private static func isInterrupt(_ object: [String: Any]) -> Bool {

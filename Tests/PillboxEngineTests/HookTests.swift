@@ -28,7 +28,9 @@ struct HookTests {
     func claudeApprovalAfterTranscriptWrite(laterRecord: String, expected: SessionState) throws {
         let h = Harness()
         let transcript = Transcript()
-        let url = h.writeTranscript(lines: [transcript.prompt("Run the checks", at: h.now)])
+        let url = h.writeTranscript(lines: [
+            transcript.prompt("Run the checks", at: h.now), transcript.assistant(stopReason: "tool_use", at: h.now),
+        ])
         h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd)]
         let engine = h.claudeEngine()
         let before = try #require(engine.refresh().sessions.first { $0.sourceSessionID == transcript.sessionId })
@@ -40,15 +42,65 @@ struct HookTests {
         try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
 
         h.advance(2)
-        let line = switch laterRecord {
-        case "prompt": transcript.prompt("Try another approach", at: h.now)
-        case "tool_result": transcript.toolResult(at: h.now)
-        default: transcript.assistant(stopReason: laterRecord, at: h.now)
+        let lines = switch laterRecord {
+        case "prompt": [transcript.prompt("Try another approach", at: h.now)]
+        case "tool_result": [transcript.toolResult(at: h.now)]
+        case "tool_use": [transcript.toolResult(at: h.now), transcript.assistant(stopReason: "tool_use", toolID: "toolu_02", at: h.now)]
+        default: [transcript.assistant(stopReason: laterRecord, at: h.now)]
         }
-        h.append([line], to: url)
+        h.append(lines, to: url)
 
         let after = try #require(engine.refresh().sessions.first { $0.id == before.id })
         #expect(after.state == expected)
+    }
+
+    @Test func claudeParallelResultKeepsApprovalUntilTheWholeBatchReturns() throws {
+        let h = Harness()
+        let transcript = Transcript()
+        let url = h.writeTranscript(lines: [
+            transcript.prompt("Fetch both pages", at: h.now),
+            transcript.assistant(stopReason: nil, toolID: "toolu_A", at: h.now),
+            transcript.assistant(stopReason: "tool_use", toolID: "toolu_B", at: h.now),
+        ])
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd)]
+        let engine = h.claudeEngine()
+        let before = try #require(engine.refresh().sessions.first { $0.sourceSessionID == transcript.sessionId })
+
+        h.advance(1)
+        engine.ingest(HookEvent(version: 1, event: "approval", sessionId: transcript.sessionId, cwd: transcript.cwd,
+                                source: "claude", title: nil, pid: nil))
+        try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
+
+        h.advance(2)
+        h.append([transcript.toolResult(id: "toolu_A", at: h.now)], to: url)
+        #expect(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
+
+        h.advance(2)
+        h.append([transcript.toolResult(id: "toolu_B", at: h.now)], to: url)
+        #expect(engine.refresh().sessions.first { $0.id == before.id }?.state == .working)
+    }
+
+    @Test func claudeIdlePromptLeavesDoneSessionDone() throws {
+        let h = Harness()
+        let transcript = Transcript()
+        h.writeTranscript(lines: [
+            transcript.prompt("Refactor", at: h.now), transcript.assistant(stopReason: "end_turn", at: h.now),
+        ])
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd)]
+        let engine = h.claudeEngine()
+        let before = try #require(engine.refresh().sessions.first { $0.sourceSessionID == transcript.sessionId })
+
+        h.advance(1)
+        for (name, type) in [("Stop", ""), ("Notification", "idle_prompt")] {
+            let payload = try JSONSerialization.data(withJSONObject: [
+                "session_id": transcript.sessionId, "cwd": transcript.cwd, "hook_event_name": name, "notification_type": type,
+            ])
+            if let event = HookEvent.from(payload: payload, source: "claude") { engine.ingest(event) }
+            h.advance(60)
+        }
+
+        let after = try #require(engine.refresh().sessions.first { $0.id == before.id })
+        #expect(after.state == .done)
     }
 
     @Test(arguments: [
@@ -60,7 +112,10 @@ struct HookTests {
         let h = Harness()
         let id = "01a226ef-0c48-7c13-b969-6cdb74e5c4b3"
         let cwd = "/Users/dev/atlas"
-        let url = h.writeRollout(id: id, cwd: cwd, lines: [Rollout.taskStarted(at: h.now)])
+        let custom = laterRecord == "custom_tool_call_output"
+        let url = h.writeRollout(id: id, cwd: cwd, lines: [
+            Rollout.taskStarted(at: h.now), Rollout.functionCall(at: h.now, custom: custom),
+        ])
         h.processes = [RunningProcess(pid: 42, name: "codex", cwd: cwd, startedAt: h.now)]
         let engine = h.engine()
         let before = try #require(engine.refresh().sessions.first { $0.sourceSessionID == id })
@@ -72,13 +127,41 @@ struct HookTests {
         try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
 
         h.advance(2)
-        let line = laterRecord == "function_call"
-            ? Rollout.functionCall(at: h.now)
-            : Rollout.toolOutput(at: h.now, custom: laterRecord == "custom_tool_call_output")
-        h.append([line], to: url)
+        let lines = laterRecord == "function_call"
+            ? [Rollout.toolOutput(at: h.now), Rollout.functionCall(id: "call_02", at: h.now)]
+            : [Rollout.toolOutput(at: h.now, custom: custom)]
+        h.append(lines, to: url)
 
         let after = try #require(engine.refresh().sessions.first { $0.id == before.id })
         #expect(after.state == expected)
+    }
+
+    @Test(arguments: [false, true])
+    func codexParallelOutputKeepsApprovalUntilTheWholeBatchReturns(custom: Bool) throws {
+        let h = Harness()
+        let id = "01a226ef-0c48-7c13-b969-6cdb74e5c4b3"
+        let cwd = "/Users/dev/atlas"
+        let url = h.writeRollout(id: id, cwd: cwd, lines: [
+            Rollout.taskStarted(at: h.now),
+            Rollout.functionCall(id: "call_A", at: h.now, custom: custom),
+            Rollout.functionCall(id: "call_B", at: h.now, custom: custom),
+        ])
+        h.processes = [RunningProcess(pid: 42, name: "codex", cwd: cwd, startedAt: h.now)]
+        let engine = h.engine()
+        let before = try #require(engine.refresh().sessions.first { $0.sourceSessionID == id })
+
+        h.advance(1)
+        engine.ingest(HookEvent(version: 1, event: "approval", sessionId: id, cwd: cwd,
+                                source: "codex", title: nil, pid: nil))
+        try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
+
+        h.advance(2)
+        h.append([Rollout.toolOutput(id: "call_A", at: h.now, custom: custom)], to: url)
+        #expect(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
+
+        h.advance(2)
+        h.append([Rollout.toolOutput(id: "call_B", at: h.now, custom: custom)], to: url)
+        #expect(engine.refresh().sessions.first { $0.id == before.id }?.state == .working)
     }
 
     @Test func oversizedApprovalWithUnresolvedPIDKeepsLiveBinding() throws {
@@ -126,7 +209,6 @@ struct HookTests {
     @Test(arguments: [
         ("claude", "PermissionRequest", "", SessionState.needsYou(.approval)),
         ("claude", "Notification", "permission_prompt", .needsYou(.approval)),
-        ("claude", "Notification", "idle_prompt", .needsYou(.input)),
         ("claude", "Notification", "elicitation_dialog", .needsYou(.input)),
         ("claude", "Notification", "agent_needs_input", .needsYou(.input)),
         ("claude", "Stop", "", .done), ("claude", "SessionEnd", "", .ended),
@@ -140,6 +222,13 @@ struct HookTests {
         let payload = try JSONSerialization.data(withJSONObject: ["session_id": "abc", "cwd": "/tmp/p", "hook_event_name": name, "notification_type": notification])
         let event = try #require(HookEvent.from(payload: payload, source: source))
         #expect(event.state == expected)
+    }
+
+    @Test func idlePromptNotificationIsIgnored() throws {
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "session_id": "abc", "cwd": "/tmp/p", "hook_event_name": "Notification", "notification_type": "idle_prompt",
+        ])
+        #expect(HookEvent.from(payload: payload, source: "claude") == nil)
     }
 
     @Test func unknownSourceCreatesGenericSession() throws {
