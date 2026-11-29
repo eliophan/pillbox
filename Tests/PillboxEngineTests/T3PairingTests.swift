@@ -26,3 +26,16 @@ struct T3PairingTests {
         #expect(grant.token == "secret")
     }
 }
+
+private final class MemoryCredentials: CredentialStore, @unchecked Sendable {
+    var value: Data?
+    func load() throws -> Data? { value }
+    func save(_ data: Data) throws { value = data }
+}
+
+@Test func credentialRoundTrip() throws {
+    let store = MemoryCredentials()
+    let grant = T3Grant(token: "secret", expiresAt: Date(timeIntervalSince1970: 100))
+    try store.saveGrant(grant)
+    #expect(try store.loadGrant()?.token == "secret")
+}
