@@ -39,14 +39,32 @@ public struct HookFileStore {
         }
     }
 
+    private func read(_ url: URL) throws -> Data? {
+        try check(url)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        if fd < 0 {
+            if errno == ENOENT { return nil }
+            throw StoreError.outsideRoot
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        var base = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              fcntl(fd, F_GETPATH, &actual) == 0, realpath(root.path, &base) != nil else { throw StoreError.outsideRoot }
+        let path = String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        let rootPath = String(decoding: base.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        guard path.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/") else { throw StoreError.outsideRoot }
+        return try handle.readToEnd() ?? Data()
+    }
+
     public func preview(_ action: HookInstaller.Action) throws -> [Change] {
         try [(HookInstaller.Source.claude, ".claude/settings.json"), (.codex, ".codex/hooks.json")].map { source, path in
             let url = root.appendingPathComponent(path)
-            try check(url)
-            var statInfo = stat()
-            if lstat(url.path, &statInfo) == 0 && (statInfo.st_mode & S_IFMT) == S_IFLNK { throw StoreError.outsideRoot }
-            let existed = FileManager.default.fileExists(atPath: url.path)
-            let before = existed ? try String(contentsOf: url, encoding: .utf8) : ""
+            let contents = try read(url)
+            _ = try read(url.appendingPathExtension("pillbox-origin"))
+            let existed = contents != nil
+            guard let before = String(data: contents ?? Data(), encoding: .utf8) else { throw HookInstaller.Error.invalidConfiguration }
             let after = try HookInstaller.transform(before, source: source, action: action, executable: executable)
             return Change(url: url, before: before, after: after, existed: existed, action: action)
         }
@@ -60,10 +78,9 @@ public struct HookFileStore {
         let manager = FileManager.default
         // Validate both files before changing either one.
         for change in changes {
-            try check(change.url)
-            let exists = manager.fileExists(atPath: change.url.path)
-            guard exists == change.existed else { throw StoreError.changedSincePreview }
-            if exists, try String(contentsOf: change.url, encoding: .utf8) != change.before { throw StoreError.changedSincePreview }
+            let contents = try read(change.url)
+            _ = try read(change.url.appendingPathExtension("pillbox-origin"))
+            guard (contents != nil) == change.existed, contents == (change.existed ? Data(change.before.utf8) : nil) else { throw StoreError.changedSincePreview }
         }
         for change in changes where change.before != change.after || (change.action == .install && change.existed) {
             try manager.createDirectory(at: change.url.deletingLastPathComponent(), withIntermediateDirectories: true)

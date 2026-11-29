@@ -3,6 +3,18 @@ import XCTest
 @testable import PillboxEngine
 
 final class HookFileStoreTests: XCTestCase {
+    func testPreviewRejectsSymlinkedOriginMarker() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: outside) }
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        try store.apply(store.preview(.install))
+        let marker = root.appendingPathComponent(".claude/settings.json.pillbox-origin")
+        try FileManager.default.removeItem(at: marker)
+        try "{}".write(to: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: marker, withDestinationURL: outside)
+        XCTAssertThrowsError(try store.preview(.uninstall))
+    }
     func testHandCreatedEmptyFileSurvivesReinstallWithStaleMarker() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
