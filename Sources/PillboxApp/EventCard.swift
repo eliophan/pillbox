@@ -40,7 +40,13 @@ private struct EventLine: View {
     var body: some View {
         let session = event.session
         HStack(alignment: .top, spacing: 10) {
-            ProductLogo(product: session.product, size: 28)
+            ZStack(alignment: .bottomTrailing) {
+                ProductLogo(product: session.product, size: 28)
+                if let provider = session.provider {
+                    ProductLogo(product: provider == .claude ? .claude : .codex, size: 12)
+                        .offset(x: 3, y: 3)
+                }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     StatusIcon(status: status, size: 12)

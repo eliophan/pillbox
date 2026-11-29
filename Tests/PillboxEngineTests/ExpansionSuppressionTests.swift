@@ -32,3 +32,15 @@ struct ExpansionSuppressionTests {
         #expect(ExpansionSuppression.isSuppressed(settings: s, environmentFlag: false, menuBarVisible: false))
     }
 }
+
+@Test func suppressionClosesAnOpenCard() {
+    let h = Harness()
+    let source = LiveSource()
+    let engine = Engine(sources: [source], environment: h.environment)
+    source.set("test", .working, at: h.now)
+    _ = engine.refresh()
+    source.set("test", .needsYou(.approval), at: h.now)
+    #expect(engine.refresh().expand != nil)
+    h.suppressExpansion = true
+    #expect(engine.refresh().expand == nil)
+}

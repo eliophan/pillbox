@@ -53,7 +53,7 @@ struct PillView: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 8)
         .frame(height: 24)
-        .background(Capsule().fill(Color(red: 0.06, green: 0.06, blue: 0.09).opacity(0.62)))
+        .background(Capsule().fill(Color.black.opacity(0.62)))
         .fixedSize()
     }
 }
@@ -126,7 +126,7 @@ private struct GroupHeader: View {
             Text(product.displayName.uppercased())
                 .font(.system(size: 10, weight: .semibold)).tracking(0.4).foregroundStyle(.secondary)
             Spacer()
-            if active > 0 { Text("\(active) active", bundle: .module).font(.system(size: 10)).foregroundStyle(.tertiary) }
+            Text("\(active) active", bundle: .module).font(.system(size: 10)).foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
     }
@@ -207,8 +207,9 @@ private struct SessionRow: View {
         switch status {
         case .working?: String(localized: "Working \(Elapsed.text(from: session.started, to: now))", bundle: .module)
         case .done?: String(localized: "Done · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
-        case .some(let status): status.label
-        case nil: String(localized: "Ended", bundle: .module)
+        case .approval?: String(localized: "Approval · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
+        case .input?: String(localized: "Input · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
+        case nil: String(localized: "Ended · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
         }
     }
 }

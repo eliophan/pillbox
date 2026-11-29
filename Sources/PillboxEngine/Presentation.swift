@@ -49,6 +49,7 @@ struct PresentationPolicy {
         }
         doneUntil = doneUntil.filter { $0.value > now }
 
+        if suppressExpansion { card = nil }
         if let current = card, current.expiresAt <= now { card = nil }
         if !events.isEmpty, !suppressExpansion, !pinned { card = merged(card, events, now: now) }
 
