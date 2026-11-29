@@ -87,6 +87,7 @@ public protocol Presenter: AnyObject {
 public final class Engine: @unchecked Sendable {
     /// Ended sessions disappear this long after their end is observed.
     public static let hideEndedAfter: TimeInterval = 10 * 60
+    public static let appInactivityEnd: TimeInterval = 30 * 60
 
     private let sources: [any AgentSource]
     private let environment: EngineEnvironment
@@ -114,6 +115,11 @@ public final class Engine: @unchecked Sendable {
             }
             .compactMap { session -> AgentSession? in
                 var session = session
+                if session.host == .app, let activity = session.lastFileActivity,
+                   now.timeIntervalSince(activity) >= Self.appInactivityEnd {
+                    session.state = .ended
+                    session.changed = activity.addingTimeInterval(Self.appInactivityEnd)
+                }
                 if session.state == .done, acknowledged[session.id] == session.changed { return nil }
                 if session.state != .done { acknowledged.removeValue(forKey: session.id) }
                 if session.state == .ended {

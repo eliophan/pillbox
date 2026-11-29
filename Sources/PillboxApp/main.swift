@@ -29,6 +29,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presenter = StatusItemPresenter()
         presenter.onPin = { [engine] pinned in engine?.setPanelPinned(pinned) }
 
+        presenter.onSelect = { [weak self] session in
+            guard let self else { return }
+            self.engine.acknowledgeDone(session.id)
+            let target: JumpTarget?
+            switch session.host {
+            case .t3: target = session.jumpTarget.map { .url($0) }
+            case .app: target = .app(bundleID: session.product.bundleID)
+            case .terminal: target = session.terminalPID.map { .terminal(pid: $0) }
+            }
+            let resolver = JumpResolver(parent: SystemProcesses.parent, application: { NSRunningApplication(processIdentifier: $0) != nil })
+            if let target, let action = resolver.resolve(target) {
+                switch action {
+                case .url(let url): NSWorkspace.shared.open(url)
+                case .process(let pid): NSRunningApplication(processIdentifier: pid)?.activate()
+                case .application(let id): NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
+                }
+            }
+            self.refresh()
+        }
+
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }

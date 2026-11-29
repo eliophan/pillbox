@@ -14,7 +14,6 @@ import Foundation
 public final class ClaudeSource: AgentSource, @unchecked Sendable {
     /// Transcripts untouched for longer than this are not read at all.
     static let lookback: TimeInterval = 24 * 3600
-    static let appInactivityEnd: TimeInterval = 30 * 60
 
     private struct Parsed {
         var cwd: String
@@ -69,11 +68,8 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
         return raw.map { entry in
             var s = entry.session
             switch s.host {
-            case .terminal where !alive.contains(s.id): s.state = .ended
-            case .app where now.timeIntervalSince(s.changed) > Self.appInactivityEnd:
-                // It ended when the inactivity window closed, so the hide clock starts there.
-                s.state = .ended
-                s.changed = s.changed.addingTimeInterval(Self.appInactivityEnd)
+            case .terminal:
+                if let pid = alive[s.id] { s.terminalPID = pid } else { s.state = .ended }
             default: break
             }
             return s
@@ -100,25 +96,23 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
             started: turn.working ? turn.promptAt : parsed.startedAt,
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
-            changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now)
+            changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
+            lastFileActivity: min(file.modified, now)
         )
     }
 
     /// One live `claude` process in a cwd keeps the newest terminal session there alive.
-    private static func aliveTerminalSessions(_ raw: [(session: AgentSession, cwd: String)], processes: [RunningProcess]) -> Set<String> {
-        var processCount: [String: Int] = [:]
-        for p in processes where p.name == "claude" {
-            if let cwd = p.cwd { processCount[cwd, default: 0] += 1 }
-        }
-        var alive: Set<String> = []
+    private static func aliveTerminalSessions(_ raw: [(session: AgentSession, cwd: String)], processes: [RunningProcess]) -> [String: Int32] {
         let terminal = raw.filter { $0.session.host == .terminal }
-        for (cwd, count) in processCount {
-            let newest = terminal.filter { $0.cwd == cwd }
-                .sorted { $0.session.changed > $1.session.changed }
-                .prefix(count)
-            alive.formUnion(newest.map(\.session.id))
+        let groups = Dictionary(grouping: processes.filter { $0.name == "claude" && $0.cwd != nil }, by: { $0.cwd! })
+        var result: [String: Int32] = [:]
+        for (cwd, processes) in groups {
+            let sessions = terminal.filter { $0.cwd == cwd }.sorted { $0.session.changed > $1.session.changed }
+            for (session, process) in zip(sessions, processes.sorted { $0.pid < $1.pid }) {
+                result[session.session.id] = process.pid
+            }
         }
-        return alive
+        return result
     }
 
     // MARK: Files

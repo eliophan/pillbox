@@ -34,6 +34,8 @@ final class StatusItemPresenter: Presenter {
     /// Tells the engine the user pinned the panel open (true) or closed it (false).
     var onPin: (Bool) -> Void = { _ in }
 
+    var onSelect: (AgentSession) -> Void = { _ in }
+
     init() {
         pillHost = PassthroughHostingView(rootView: PillView(model: model))
         panelHost = NSHostingView(rootView: ListPanel(model: model))
@@ -49,6 +51,7 @@ final class StatusItemPresenter: Presenter {
         panel.setAccessibilityIdentifier(AccessibilityID.panel)
         panel.setAccessibilityLabel("Pillbox sessions")
 
+        model.onSelect = { [weak self] session in self?.onSelect(session) }
         model.onReview = { [weak self] in self?.pinOpen() }
         model.onLater = { [weak self] in self?.dismissCard() }
 

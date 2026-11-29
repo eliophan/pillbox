@@ -20,6 +20,27 @@ struct LifecycleJumpTests {
         #expect(engine.refresh().sessions.first?.state == .done)
     }
 
+    @Test func desktopDoneUsesLastFileActivity() {
+        let h = Harness()
+        let url = h.writeRollout(originator: "Codex Desktop", lines: [Rollout.taskStarted(at: h.now), Rollout.taskComplete(at: h.now)])
+        let engine = h.engine()
+        h.advance(20 * 60)
+        h.append([Rollout.tokenCount(at: h.now)], to: url)
+        h.advance(20 * 60)
+        #expect(engine.refresh().sessions.first?.state == .done)
+        h.advance(10 * 60)
+        #expect(engine.refresh().sessions.first?.state == .ended)
+        h.advance(10 * 60)
+        #expect(engine.refresh().sessions.isEmpty)
+    }
+
+    @Test func terminalSessionCarriesMatchedProcess() {
+        let h = Harness()
+        h.writeRollout(lines: [Rollout.taskStarted(at: h.now)])
+        h.processes = [RunningProcess(pid: 42, name: "codex", cwd: "/Users/dev/atlas")]
+        #expect(h.engine().refresh().sessions.first?.terminalPID == 42)
+    }
+
     @Test func resolvesJumpTargets() {
         let parents: [Int32: Int32] = [10: 11, 11: 12, 12: 1]
         let apps: Set<Int32> = [12]
