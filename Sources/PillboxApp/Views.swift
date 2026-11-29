@@ -7,6 +7,7 @@ final class SnapshotModel: ObservableObject {
     @Published var snapshot = Snapshot.empty
     /// The event card to show instead of the list, while the engine's expand request is open.
     @Published var card: ExpandRequest?
+    var onSettings: () -> Void = {}
     var onReview: () -> Void = {}
     var onLater: () -> Void = {}
 }
@@ -25,7 +26,7 @@ struct PillView: View {
             case .working(let count, let products) where products.count == 1:
                 ProductLogo(product: products[0], size: 16)
                 StatusIcon(status: .working, size: 11)
-                Text("\(count) working").monospacedDigit()
+                Text("\(count) working", bundle: .module).monospacedDigit()
             case .working(let count, let products):
                 LogoStack(products: products, size: 16)
                 StatusIcon(status: .working, size: 11)
@@ -39,7 +40,7 @@ struct PillView: View {
             case .done(let session, let more):
                 ProductLogo(product: session.product, size: 16)
                 StatusIcon(status: .done, size: 11)
-                Text("Done")
+                Text("Done", bundle: .module)
                 if more > 0 { Text("+\(more)").foregroundStyle(.white.opacity(0.6)) }
             }
         }
@@ -72,7 +73,7 @@ struct ListPanel: View {
         }
         VStack(alignment: .leading, spacing: 0) {
             if groups.isEmpty {
-                Text("No agents running")
+                Text("No agents running", bundle: .module)
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 24)
             }
@@ -87,7 +88,8 @@ struct ListPanel: View {
             HStack {
                 Spacer()
                 Menu {
-                    Button("Quit Pillbox") { NSApp.terminate(nil) }
+                    Button(String(localized: "Settings…", bundle: .module)) { model.onSettings() }
+                    Button(String(localized: "Quit Pillbox", bundle: .module)) { NSApp.terminate(nil) }
                 } label: {
                     Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
@@ -114,7 +116,7 @@ private struct GroupHeader: View {
             Text(product.displayName.uppercased())
                 .font(.system(size: 10, weight: .semibold)).tracking(0.4).foregroundStyle(.secondary)
             Spacer()
-            if active > 0 { Text("\(active) active").font(.system(size: 10)).foregroundStyle(.tertiary) }
+            if active > 0 { Text("\(active) active", bundle: .module).font(.system(size: 10)).foregroundStyle(.tertiary) }
         }
         .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
     }
@@ -127,7 +129,7 @@ private struct PairingRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "link").font(.system(size: 11)).foregroundStyle(.secondary)
-            Text("Pair with \(product.pairingName)").font(.system(size: 13)).foregroundStyle(.secondary)
+            Text("Pair with \(product.pairingName)", bundle: .module).font(.system(size: 13)).foregroundStyle(.secondary)
             Spacer()
         }
         .padding(.horizontal, 12).padding(.vertical, 7)
@@ -154,7 +156,7 @@ private struct SessionRow: View {
                 if let status { StatusIcon(status: status, size: 11) }
                 Text(statusText(status))
                     .font(.system(size: 11, weight: .medium)).monospacedDigit()
-                    .foregroundStyle(status?.color ?? .secondary)
+                    .foregroundStyle(.secondary)
             }
             HStack(spacing: 6) {
                 Text(session.title)
@@ -182,18 +184,18 @@ private struct SessionRow: View {
 
     private var hostTag: String? {
         switch session.host {
-        case .terminal: "Terminal"
-        case .app: "App"
+        case .terminal: String(localized: "Terminal", bundle: .module)
+        case .app: String(localized: "App", bundle: .module)
         case .t3: nil
         }
     }
 
     private func statusText(_ status: Status?) -> String {
         switch status {
-        case .working?: "Working \(Elapsed.text(from: session.started, to: now))"
-        case .done?: "Done · \(Elapsed.text(from: session.changed, to: now))"
+        case .working?: String(localized: "Working \(Elapsed.text(from: session.started, to: now))", bundle: .module)
+        case .done?: String(localized: "Done · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
         case .some(let status): status.label
-        case nil: "Ended"
+        case nil: String(localized: "Ended", bundle: .module)
         }
     }
 }

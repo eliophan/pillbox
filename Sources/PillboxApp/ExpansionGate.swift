@@ -10,7 +10,7 @@ enum ExpansionGate {
     static func isSuppressed() -> Bool { cache.value }
 
     @MainActor static func update() {
-        cache.value = ProcessInfo.processInfo.environment["PILLBOX_SUPPRESS_EXPANSION"] == "1" || !NSMenu.menuBarVisible()
+        cache.value = ProcessInfo.processInfo.environment["PILLBOX_SUPPRESS_EXPANSION"] == "1" || UserDefaults.standard.bool(forKey: "suppressExpansion") || !NSMenu.menuBarVisible()
     }
 
     private final class Cache: @unchecked Sendable {

@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Pillbox",
+    defaultLocalization: "en",
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "PillboxEngine", targets: ["PillboxEngine"]),
@@ -14,7 +15,7 @@ let package = Package(
         .target(name: "PillboxEngine"),
         .executableTarget(name: "PillboxHook", dependencies: ["PillboxEngine"]),
         // Menu bar app: NSStatusItem pill and NSPanel list.
-        .executableTarget(name: "PillboxApp", dependencies: ["PillboxEngine"]),
+        .executableTarget(name: "PillboxApp", dependencies: ["PillboxEngine"], resources: [.process("Resources")]),
         .testTarget(name: "PillboxEngineTests", dependencies: ["PillboxEngine"]),
     ]
 )

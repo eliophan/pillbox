@@ -16,6 +16,7 @@ enum LaunchConfig {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var presenter: StatusItemPresenter!
+    private let settingsWindow = SettingsWindow()
     private var engine: Engine!
     private var timer: Timer?
     private var hookListener: DispatchSourceRead?
@@ -23,11 +24,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        settingsWindow.registerOnFirstRun()
         let environment = Self.environment()
         var sources: [any AgentSource] = [ClaudeSource(), CodexSource(), T3Source()]
         if FixtureTree.isFixture(environment.dataRoot) { sources.append(DebugSource()) }
         engine = Engine(sources: sources, environment: environment)
         presenter = StatusItemPresenter()
+        presenter.onSettings = { [weak self] in self?.settingsWindow.show() }
         hookListener = HookSocket.listen { [weak self, engine] event in
             engine?.ingest(event)
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.refresh() } }
