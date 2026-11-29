@@ -84,7 +84,7 @@ final class StatusItemPresenter: Presenter {
         }
     }
 
-    func showPanel() {
+    private func showPanel() {
         guard !panel.isVisible else { return }
         positionPanel()
         panel.orderFrontRegardless()
@@ -130,7 +130,7 @@ final class StatusItemPresenter: Presenter {
     }
 
     /// A manual click pins the list open. The engine stops sending cards until it closes.
-    private func pinOpen() {
+    func pinOpen() {
         autoOpened = false
         model.card = nil
         onPin(true)

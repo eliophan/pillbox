@@ -13,7 +13,7 @@ Pillbox is a menu bar app (SwiftPM product `Pillbox`). Its user surface is a cap
 2. `pillbox-verify launch [fixture-dir] [app args...]` copies the fixture tree, `Fixtures/home` by default, to `/tmp/pillbox-verify/<run-id>/root`. It then starts the app with `PILLBOX_DATA_ROOT` pointing at that copy. The run is ready when the command prints `ready pid <pid>`. Because the checked-in fixture is a copy, runtime edits never touch it.
 3. A fixture root that holds `pillbox-fixture.json` pins the clock and the process list. Any other root reads live processes.
 4. Useful app args:
-   - `--open-panel` opens the list panel half a second after launch.
+   - `--open-panel` opens the list panel half a second after launch, pinned as a pill click pins it. While it is pinned, no event card opens. To verify a card, launch without this flag.
    - `--snapshot-dir=<dir>` renders the pill and panel to PNGs headlessly.
 
 ## Doctor

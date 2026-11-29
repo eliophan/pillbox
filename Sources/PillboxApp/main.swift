@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if CommandLine.arguments.contains(LaunchConfig.openPanelFlag) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [presenter] in presenter?.showPanel() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [presenter] in presenter?.pinOpen() }
         }
     }
 
