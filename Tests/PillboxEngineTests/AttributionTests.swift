@@ -32,8 +32,62 @@ struct AttributionTests {
         let transcript = Transcript(sessionId: id)
         h.writeTranscript(id: id, lines: [transcript.prompt("Go", at: h.now)])
         h.processes = [RunningProcess(pid: 1, name: "T3 Code", cwd: nil),
-                       RunningProcess(pid: 2, name: "claude", cwd: "/Users/dev/atlas", ppid: 1, arguments: "claude --session-id=\(id)")]
+                       RunningProcess(pid: 2, name: "claude", cwd: "/Users/dev/atlas", ppid: 1, arguments: ["claude", "--session-id=\(id)"])]
         let s = try #require(h.claudeEngine().refresh().sessions.first)
         #expect(s.product == .t3 && s.provider == .claude)
+    }
+
+    @Test("a terminal session sharing a T3 working directory keeps its host and its own liveness")
+    func sharedWorkingDirectory() throws {
+        let h = Harness()
+        let hosted = Transcript(sessionId: "6a1d0c1e-2b4f-4c55-9a51-0e3b7f6d9c01")
+        let terminal = Transcript(sessionId: "6a1d0c1e-2b4f-4c55-9a51-0e3b7f6d9c02")
+        h.writeTranscript(id: hosted.sessionId, lines: [hosted.prompt("Hosted work", at: h.now)])
+        h.writeTranscript(id: terminal.sessionId, lines: [terminal.prompt("Terminal work", at: h.now)])
+        let hostedTree = [
+            RunningProcess(pid: 100, name: "T3 Code (Nightly)", cwd: nil),
+            RunningProcess(pid: 101, name: "node", cwd: nil, ppid: 100),
+            RunningProcess(pid: 102, name: "claude", cwd: hosted.cwd, ppid: 101, arguments: ["claude", "--resume", hosted.sessionId]),
+        ]
+        h.processes = hostedTree + [RunningProcess(pid: 103, name: "claude", cwd: terminal.cwd)]
+        let engine = h.claudeEngine()
+        let sessions = engine.refresh().sessions
+        #expect(sessions.count == 2)
+        #expect(sessions.first { $0.title == "Hosted work" }?.host == .t3)
+        #expect(sessions.first { $0.title == "Hosted work" }?.state == .working)
+        #expect(sessions.first { $0.title == "Terminal work" }?.host == .terminal)
+        #expect(sessions.first { $0.title == "Terminal work" }?.state == .working)
+
+        h.processes = hostedTree
+        #expect(engine.refresh().sessions.first { $0.title == "Terminal work" }?.state == .ended)
+    }
+
+    @Test("an exact session argument and a T3 app ancestor are required for process attribution")
+    func processCrossCheck() {
+        let h = Harness()
+        let transcript = Transcript()
+        h.writeTranscript(lines: [transcript.prompt("Terminal work", at: h.now)])
+        let engine = h.claudeEngine()
+        let cases = [
+            ("T3 Code", "--session-id=\(transcript.sessionId)-extra"),
+            ("T3 Code Helper", "--session-id=\(transcript.sessionId)"),
+            ("Terminal", "--session-id=\(transcript.sessionId)"),
+        ]
+        for (parent, argument) in cases {
+            h.processes = [RunningProcess(pid: 100, name: parent, cwd: nil),
+                           RunningProcess(pid: 101, name: "claude", cwd: transcript.cwd, ppid: 100, arguments: ["claude", argument])]
+            #expect(engine.refresh().sessions.first?.host == .terminal)
+        }
+    }
+
+    @Test("a desktop file marker takes precedence over process ancestry")
+    func desktopMarkerPrecedence() {
+        let h = Harness()
+        let transcript = Transcript(entrypoint: "claude-desktop")
+        h.writeTranscript(lines: [transcript.prompt("Desktop work", at: h.now)])
+        h.processes = [RunningProcess(pid: 100, name: "T3 Code", cwd: nil),
+                       RunningProcess(pid: 101, name: "claude", cwd: transcript.cwd, ppid: 100,
+                                      arguments: ["claude", "--session-id=\(transcript.sessionId)"])]
+        #expect(h.claudeEngine().refresh().sessions.first?.host == .app)
     }
 }

@@ -6,9 +6,9 @@ public struct RunningProcess: Sendable, Hashable {
     public var name: String
     public var cwd: String?
     public var ppid: Int32?
-    public var arguments: String?
+    public var arguments: [String]
 
-    public init(pid: Int32, name: String, cwd: String?, ppid: Int32? = nil, arguments: String? = nil) {
+    public init(pid: Int32, name: String, cwd: String?, ppid: Int32? = nil, arguments: [String] = []) {
         self.ppid = ppid
         self.arguments = arguments
         self.pid = pid
@@ -113,7 +113,7 @@ public final class Engine: @unchecked Sendable {
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
-        let visible = Self.attribute(raw, processes: environment.processes())
+        let visible = Self.attribute(raw, processes: environment.processes(), now: now)
             .filter { session in
                 session.state != .ended || now.timeIntervalSince(session.changed) < Self.hideEndedAfter
             }
@@ -122,33 +122,102 @@ public final class Engine: @unchecked Sendable {
         return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
     }
 
-    static func attribute(_ sessions: [AgentSession], processes: [RunningProcess]) -> [AgentSession] {
+    private static func attribute(_ sessions: [AgentSession], processes: [RunningProcess], now: Date) -> [AgentSession] {
+        struct Identity: Hashable {
+            let provider: Provider
+            let id: String
+        }
+        struct TerminalLocation: Hashable {
+            let provider: Provider
+            let cwd: String
+        }
+
+        let t3AppNames: Set<String> = ["T3 Code", "T3 Code (Nightly)", "T3 Code (Dev)"]
         let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
-        func t3Ancestor(_ process: RunningProcess) -> Bool {
+        func descendsFromT3(_ process: RunningProcess) -> Bool {
             var parent = process.ppid
             var seen: Set<Int32> = []
             while let pid = parent, seen.insert(pid).inserted, let p = byPID[pid] {
-                if p.name == "T3 Code" || p.name == "T3 Code Helper" { return true }
+                if t3AppNames.contains(p.name) { return true }
                 parent = p.ppid
             }
             return false
         }
-        let owned = Set(sessions.filter { $0.product == .t3 }.compactMap(\.sourceSessionID))
-        return sessions.filter { $0.product == .t3 || $0.sourceSessionID.map { !owned.contains($0) } != false }.map { session in
-            var s = session
-            let matchingProcess = processes.contains { p in
-                guard t3Ancestor(p), p.name == s.product.rawValue else { return false }
-                if let id = s.sourceSessionID, p.arguments?.contains("--session-id=\(id)") == true { return true }
-                return s.sourceCwd != nil && p.cwd == s.sourceCwd && s.sourceMarker != "claude-desktop" && s.sourceMarker != "Codex Desktop"
+
+        var t3Processes: Set<Identity> = []
+        var terminalCounts: [TerminalLocation: Int] = [:]
+        for process in processes {
+            guard let provider = Provider(rawValue: process.name) else { continue }
+            if descendsFromT3(process) {
+                let args = process.arguments.dropFirst().prefix { $0 != "--" }
+                for index in args.indices {
+                    let flag = args[index].split(separator: "=", maxSplits: 1)
+                    guard flag.first == "--session-id" || flag.first == "--resume" else { continue }
+                    let next = args.index(after: index)
+                    if flag.count == 2 {
+                        t3Processes.insert(Identity(provider: provider, id: String(flag[1])))
+                    } else if next < args.endIndex {
+                        t3Processes.insert(Identity(provider: provider, id: args[next]))
+                    }
+                }
+            } else if let cwd = process.cwd {
+                terminalCounts[TerminalLocation(provider: provider, cwd: cwd), default: 0] += 1
             }
-            if matchingProcess || (s.product == .codex && s.sourceMarker == "T3 Code") ||
-               (s.product == .claude && s.sourceMarker == "t3-code") {
-                s.provider = s.product == .claude ? .claude : .codex
-                s.product = .t3
-                s.host = .t3
-            }
-            return s
         }
+
+        let owned = Set(sessions.compactMap { session -> Identity? in
+            guard session.product == .t3, let provider = session.provider, let id = session.sourceSessionID else { return nil }
+            return Identity(provider: provider, id: id)
+        })
+        let inactivityEnd: TimeInterval = 30 * 60
+        var rows: [AgentSession] = []
+        var terminals: [TerminalLocation: [Int]] = [:]
+        for var session in sessions {
+            guard let provider = Provider(rawValue: session.product.rawValue), let cwd = session.sourceCwd else {
+                rows.append(session)
+                continue
+            }
+
+            let identity = session.sourceSessionID.map { Identity(provider: provider, id: $0) }
+            let hasT3Process = identity.map(t3Processes.contains) ?? false
+            switch (provider, session.sourceMarker) {
+            case (.claude, "claude-desktop"), (.codex, "Codex Desktop"):
+                session.host = .app
+            case (.claude, "t3-code"), (.codex, "T3 Code"):
+                session.host = .t3
+            default:
+                session.host = hasT3Process ? .t3 : .terminal
+            }
+            if session.host != .app, identity.map(owned.contains) == true { continue }
+
+            switch session.host {
+            case .terminal:
+                terminals[TerminalLocation(provider: provider, cwd: cwd), default: []].append(rows.count)
+            case .t3:
+                session.product = .t3
+                session.provider = provider
+            case .app:
+                break
+            }
+            if (session.host == .app || (session.host == .t3 && !hasT3Process)),
+               now.timeIntervalSince(session.changed) > inactivityEnd {
+                session.state = .ended
+                session.changed = session.changed.addingTimeInterval(inactivityEnd)
+            }
+            rows.append(session)
+        }
+
+        // A cwd supplies a liveness estimate for terminal rows after their hosts are settled.
+        for (location, indices) in terminals {
+            let newestFirst = indices.sorted {
+                let a = rows[$0], b = rows[$1]
+                return a.changed == b.changed ? a.id < b.id : a.changed > b.changed
+            }
+            for index in newestFirst.dropFirst(terminalCounts[location, default: 0]) {
+                rows[index].state = .ended
+            }
+        }
+        return rows
     }
 
     /// The user opened the panel by clicking the pill or closed it.

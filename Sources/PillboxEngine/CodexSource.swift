@@ -3,14 +3,10 @@ import Foundation
 /// Passive Codex source: reads rollouts under `<dataRoot>/.codex/sessions` read-only.
 ///
 /// - `task_started` means working; `task_complete` or `turn_aborted` means done.
-/// - Host comes from the rollout `originator`: "Codex Desktop" is the app, "T3 Code" is
-///   excluded (T3 owns those sessions), anything else is a terminal.
-/// - A terminal session ends when no `codex` process runs in its cwd. A desktop-app session has
-///   no process of its own, so it ends after 30 minutes without file activity.
+/// - The engine uses the originator and process snapshot to assign hosts and track liveness.
 public final class CodexSource: AgentSource, @unchecked Sendable {
     /// Rollouts untouched for longer than this are not read at all.
     static let lookback: TimeInterval = 24 * 3600
-    static let appInactivityEnd: TimeInterval = 30 * 60
 
     private struct Parsed {
         var cwd: String
@@ -43,7 +39,7 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         var live: Set<String> = []
-        var raw: [(session: AgentSession, cwd: String)] = []
+        var raw: [AgentSession] = []
         for file in found {
             live.insert(file.path)
             let parsed: Parsed?
@@ -53,39 +49,21 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
                 parsed = Self.parse(url: URL(fileURLWithPath: file.path))
                 cache[file.path] = CacheEntry(modified: file.modified, size: file.size, parsed: parsed)
             }
-            guard let parsed, let turn = parsed.turn, let session = Self.session(from: parsed, turn: turn, file: file, now: now) else { continue }
-            raw.append((session, parsed.cwd))
+            guard let parsed, let turn = parsed.turn else { continue }
+            raw.append(Self.session(from: parsed, turn: turn, file: file, now: now))
         }
         cache = cache.filter { live.contains($0.key) }
-
-        let alive = Self.aliveTerminalSessions(raw, processes: environment.processes())
-        return raw.map { entry in
-            var s = entry.session
-            switch s.host {
-            case .terminal where !alive.contains(s.id): s.state = .ended
-            case .app where now.timeIntervalSince(s.changed) > Self.appInactivityEnd:
-                // It ended when the inactivity window closed, so the hide clock starts there.
-                s.state = .ended
-                s.changed = s.changed.addingTimeInterval(Self.appInactivityEnd)
-            default: break
-            }
-            return s
-        }
+        return raw
     }
 
     // MARK: Session mapping
 
-    private static func session(from parsed: Parsed, turn: Turn, file: RolloutFile, now: Date) -> AgentSession? {
-        let host: Host
-        switch parsed.originator {
-        case "Codex Desktop": host = .app
-        default: host = .terminal
-        }
+    private static func session(from parsed: Parsed, turn: Turn, file: RolloutFile, now: Date) -> AgentSession {
         let project = URL(fileURLWithPath: parsed.cwd).lastPathComponent
         return AgentSession(
             id: "codex:" + file.path,
             product: .codex,
-            host: host,
+            host: .terminal,
             project: project.isEmpty ? parsed.cwd : project,
             title: parsed.title ?? "Codex session",
             state: turn.working ? .working : .done,
@@ -95,23 +73,6 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
             changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
             sourceMarker: parsed.originator, sourceSessionID: String(URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent.suffix(36)), sourceCwd: parsed.cwd
         )
-    }
-
-    /// One live `codex` process in a cwd keeps the newest terminal session there alive.
-    private static func aliveTerminalSessions(_ raw: [(session: AgentSession, cwd: String)], processes: [RunningProcess]) -> Set<String> {
-        var processCount: [String: Int] = [:]
-        for p in processes where p.name == "codex" {
-            if let cwd = p.cwd { processCount[cwd, default: 0] += 1 }
-        }
-        var alive: Set<String> = []
-        let terminal = raw.filter { $0.session.host == .terminal }
-        for (cwd, count) in processCount {
-            let newest = terminal.filter { $0.cwd == cwd }
-                .sorted { $0.session.changed > $1.session.changed }
-                .prefix(count)
-            alive.formUnion(newest.map(\.session.id))
-        }
-        return alive
     }
 
     // MARK: Files
