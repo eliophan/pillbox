@@ -122,7 +122,8 @@ public struct HookFileStore {
                 let handle = FileHandle(fileDescriptor: markerFD, closeOnDealloc: true)
                 if let data = try handle.readToEnd() { origin = try? JSONDecoder().decode(Origin.self, from: data) }
             } else if errno != ENOENT { throw StoreError.outsideRoot }
-            if change.action == .install && change.existed && markerFD >= 0 {
+            if change.action == .install && change.existed && markerFD >= 0 &&
+                (origin?.sha256 != digest(Data(change.before.utf8)) || change.before != change.after) {
                 guard unlinkat(directory, markerName, 0) == 0 else { throw StoreError.outsideRoot }
                 origin = nil
             }
