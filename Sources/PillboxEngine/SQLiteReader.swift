@@ -13,6 +13,7 @@ final class SQLiteReader {
         let uri = "file:" + path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)! + "?mode=ro"
         guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK else {
             sqlite3_close(db)
+            db = nil
             throw Failure.unavailable
         }
         sqlite3_busy_timeout(db, 500)
