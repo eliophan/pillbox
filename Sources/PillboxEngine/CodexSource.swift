@@ -34,7 +34,9 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
 
     public func sessions(in environment: EngineEnvironment) -> [AgentSession] {
         let now = environment.now()
-        let found = rolloutFiles(under: environment.dataRoot, newerThan: now.addingTimeInterval(-Self.lookback))
+        let liveCwds = Set(environment.processes().filter { $0.name == "codex" }.compactMap(\.cwd))
+        let cutoff = now.addingTimeInterval(-Self.lookback)
+        let found = rolloutFiles(under: environment.dataRoot, newerThan: liveCwds.isEmpty ? cutoff : .distantPast)
 
         lock.lock()
         defer { lock.unlock() }
@@ -49,7 +51,7 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
                 parsed = Self.parse(url: URL(fileURLWithPath: file.path))
                 cache[file.path] = CacheEntry(modified: file.modified, size: file.size, parsed: parsed)
             }
-            guard let parsed, let turn = parsed.turn else { continue }
+            guard let parsed, let turn = parsed.turn, file.modified >= cutoff || liveCwds.contains(parsed.cwd) else { continue }
             raw.append(Self.session(from: parsed, turn: turn, file: file, now: now))
         }
         cache = cache.filter { live.contains($0.key) }
