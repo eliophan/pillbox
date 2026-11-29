@@ -45,5 +45,12 @@ import Testing
     #expect(registrations == 1)
     #expect(!Settings.isRealInstall(environment: ["PILLBOX_DATA_ROOT": "/tmp"], bundleURL: URL(fileURLWithPath: "/Applications/Pillbox.app")))
     #expect(!Settings.isRealInstall(environment: [:], bundleURL: URL(fileURLWithPath: "/tmp/pillbox")))
-    #expect(Settings.isRealInstall(environment: [:], bundleURL: URL(fileURLWithPath: "/Applications/Pillbox.app")))
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("app")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+    #expect(!Settings.isRealInstall(environment: [:], bundleURL: root, bundleIdentifier: "com.eliophan.pillbox"))
+    try Data().write(to: root.appendingPathComponent("Contents/Info.plist"))
+    #expect(!Settings.isRealInstall(environment: [:], bundleURL: root, bundleIdentifier: nil))
+    #expect(!Settings.isRealInstall(environment: [:], bundleURL: root, bundleIdentifier: "other"))
+    #expect(Settings.isRealInstall(environment: [:], bundleURL: root, bundleIdentifier: "com.eliophan.pillbox"))
 }

@@ -129,6 +129,33 @@ struct HookExecutableTests {
         #expect(duration < 1)
     }
 
+    @Test(arguments: [70_000, 2_000_000])
+    func deliversLargeStop(size: Int) throws {
+        let path = "/tmp/pb-\(UUID().uuidString).sock"
+        let received = expectationBox()
+        let listener = try #require(HookSocket.listen(path: path) { received.set($0) })
+        defer { listener.cancel() }
+        let process = Process()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        process.executableURL = root.appendingPathComponent(".build/debug/pillbox-hook")
+        process.arguments = ["claude"]
+        var env = ProcessInfo.processInfo.environment
+        env["PILLBOX_HOOK_SOCKET"] = path
+        process.environment = env
+        let input = Pipe()
+        process.standardInput = input
+        let payload = try JSONSerialization.data(withJSONObject: ["session_id": "abc", "cwd": "/tmp", "hook_event_name": "Stop", "last_assistant_message": String(repeating: "x", count: size)])
+        let start = Date()
+        try process.run()
+        input.fileHandleForWriting.write(payload)
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(Date().timeIntervalSince(start) < 1)
+        #expect(received.semaphore.wait(timeout: .now() + 1) == .success)
+        #expect(received.event?.state == .done)
+    }
+
     @Test func deliversEvent() throws {
         let path = "/tmp/pb-\(UUID().uuidString).sock"
         let received = expectationBox()

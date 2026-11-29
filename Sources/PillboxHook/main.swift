@@ -18,11 +18,14 @@ func readPayload() -> Data? {
     }
     var data = Data()
     var buffer = [UInt8](repeating: 0, count: 4096)
-    while data.count <= 65_536 {
+    let overallDeadline = started + 1_000_000_000
+    let limit = 4 * 1024 * 1024
+    while data.count <= limit {
         let now = DispatchTime.now().uptimeNanoseconds
-        guard now < deadline else { return nil }
+        let activeDeadline = data.isEmpty ? deadline : overallDeadline
+        guard now < activeDeadline else { return nil }
         var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        let timeout = Int32((deadline - now + 999_999) / 1_000_000)
+        let timeout = Int32((activeDeadline - now + 999_999) / 1_000_000)
         let ready = poll(&descriptor, 1, timeout)
         if ready == 0 { return nil }
         if ready < 0 { if errno == EINTR { continue }; return nil }
@@ -32,6 +35,7 @@ func readPayload() -> Data? {
             if errno == EAGAIN || errno == EINTR { continue }
             return nil
         }
+        guard data.count + count <= limit else { return nil }
         data.append(contentsOf: buffer.prefix(count))
     }
     return nil

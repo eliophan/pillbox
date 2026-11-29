@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct HookFileStore {
     public struct Change {
@@ -6,8 +7,11 @@ public struct HookFileStore {
         public let before: String
         public let after: String
         fileprivate let existed: Bool
+        fileprivate let action: HookInstaller.Action
     }
     public enum StoreError: Error { case changedSincePreview, outsideRoot }
+
+    private struct Origin: Codable { let contents: String? }
 
     private let root: URL
     private let executable: String
@@ -37,9 +41,18 @@ public struct HookFileStore {
         try [(HookInstaller.Source.claude, ".claude/settings.json"), (.codex, ".codex/hooks.json")].map { source, path in
             let url = root.appendingPathComponent(path)
             try check(url)
+            var statInfo = stat()
+            if lstat(url.path, &statInfo) == 0 && (statInfo.st_mode & S_IFMT) == S_IFLNK { throw StoreError.outsideRoot }
             let existed = FileManager.default.fileExists(atPath: url.path)
             let before = existed ? try String(contentsOf: url, encoding: .utf8) : ""
-            return Change(url: url, before: before, after: try HookInstaller.transform(before, source: source, action: action, executable: executable), existed: existed)
+            var after = try HookInstaller.transform(before, source: source, action: action, executable: executable)
+            let marker = url.appendingPathExtension("pillbox-origin")
+            if action == .uninstall, before != after, after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || after == "{}" {
+                if let data = try? Data(contentsOf: marker), let origin = try? JSONDecoder().decode(Origin.self, from: data) {
+                    after = origin.contents ?? ""
+                } else if after.isEmpty { after = "{}" }
+            }
+            return Change(url: url, before: before, after: after, existed: existed, action: action)
         }
     }
 
@@ -57,16 +70,67 @@ public struct HookFileStore {
             if exists, try String(contentsOf: change.url, encoding: .utf8) != change.before { throw StoreError.changedSincePreview }
         }
         for change in changes where change.before != change.after {
-            try check(change.url)
             try manager.createDirectory(at: change.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if change.existed {
-                let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-                let backup = change.url.appendingPathExtension("\(timestamp).\(UUID().uuidString).bak")
-                try check(backup)
-                try manager.copyItem(at: change.url, to: backup)
+            let parent = change.url.deletingLastPathComponent()
+            try check(parent.appendingPathComponent("placeholder"))
+            let directory = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            guard directory >= 0 else { throw StoreError.outsideRoot }
+            defer { close(directory) }
+            func verifyDirectory() throws {
+                try check(parent.appendingPathComponent("placeholder"))
+                var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+                var rootPath = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+                guard fcntl(directory, F_GETPATH, &actual) == 0, realpath(root.path, &rootPath) != nil else { throw StoreError.outsideRoot }
+                let path = String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                let base = String(decoding: rootPath.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                guard path == base || path.hasPrefix(base + "/") else { throw StoreError.outsideRoot }
             }
-            if change.after.isEmpty { try manager.removeItem(at: change.url) }
-            else { try Data(change.after.utf8).write(to: change.url, options: .atomic) }
+            try verifyDirectory()
+            let name = change.url.lastPathComponent
+            let input = openat(directory, name, O_RDONLY | O_NOFOLLOW)
+            if change.existed {
+                guard input >= 0 else { throw StoreError.changedSincePreview }
+                let handle = FileHandle(fileDescriptor: input, closeOnDealloc: true)
+                guard (try handle.readToEnd() ?? Data()) == Data(change.before.utf8) else { throw StoreError.changedSincePreview }
+            } else if input >= 0 { close(input); throw StoreError.changedSincePreview }
+            else if errno != ENOENT { throw StoreError.outsideRoot }
+            func writeNew(_ name: String, _ data: Data) throws {
+                try verifyDirectory()
+                let fd = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+                guard fd >= 0 else { throw StoreError.outsideRoot }
+                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                try handle.write(contentsOf: data)
+                try handle.close()
+            }
+            let markerName = name + ".pillbox-origin"
+            let markerFD = openat(directory, markerName, O_RDONLY | O_NOFOLLOW)
+            var origin: Origin?
+            if markerFD >= 0 {
+                let handle = FileHandle(fileDescriptor: markerFD, closeOnDealloc: true)
+                if let data = try handle.readToEnd() { origin = try? JSONDecoder().decode(Origin.self, from: data) }
+            } else if errno != ENOENT { throw StoreError.outsideRoot }
+            if change.action == .install && (!change.existed || change.before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && origin == nil {
+                origin = Origin(contents: change.existed ? change.before : nil)
+                try writeNew(markerName, JSONEncoder().encode(origin))
+            }
+            if change.existed {
+                try verifyDirectory()
+                let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+                try writeNew(name + ".\(timestamp).\(UUID().uuidString).bak", Data(change.before.utf8))
+            }
+            try verifyDirectory()
+            if change.action == .uninstall && change.after.isEmpty && origin?.contents == nil && origin != nil {
+                guard unlinkat(directory, name, 0) == 0 else { throw StoreError.outsideRoot }
+            } else {
+                let temp = ".pillbox-\(UUID().uuidString).tmp"
+                try writeNew(temp, Data(change.after.utf8))
+                defer { _ = unlinkat(directory, temp, 0) }
+                // Refuse a final-component symlink even if it appeared after preview.
+                var info = stat()
+                if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 && (info.st_mode & S_IFMT) == S_IFLNK { throw StoreError.outsideRoot }
+                guard renameat(directory, temp, directory, name) == 0 else { throw StoreError.outsideRoot }
+            }
+            if change.action == .uninstall && origin != nil { _ = unlinkat(directory, markerName, 0) }
         }
     }
 }

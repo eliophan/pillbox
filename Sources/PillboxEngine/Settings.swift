@@ -7,15 +7,17 @@ public struct Settings {
     private let unregister: () throws -> Void
     private let canRegister: () -> Bool
 
-    public init(defaults: UserDefaults = .standard, register: @escaping () throws -> Void, unregister: @escaping () throws -> Void, canRegister: @escaping () -> Bool = { Settings.isRealInstall(environment: ProcessInfo.processInfo.environment, bundleURL: Bundle.main.bundleURL) }) {
+    public init(defaults: UserDefaults = .standard, register: @escaping () throws -> Void, unregister: @escaping () throws -> Void, canRegister: @escaping () -> Bool = { Settings.isRealInstall(environment: ProcessInfo.processInfo.environment, bundleURL: Bundle.main.bundleURL, bundleIdentifier: Bundle.main.bundleIdentifier) }) {
         self.defaults = defaults
         self.register = register
         self.unregister = unregister
         self.canRegister = canRegister
     }
 
-    public static func isRealInstall(environment: [String: String], bundleURL: URL) -> Bool {
-        environment["PILLBOX_DATA_ROOT"] == nil && bundleURL.pathExtension.lowercased() == "app"
+    public static func isRealInstall(environment: [String: String], bundleURL: URL, bundleIdentifier: String? = nil) -> Bool {
+        environment["PILLBOX_DATA_ROOT"] == nil && bundleURL.pathExtension == "app" &&
+        FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("Contents/Info.plist").path) &&
+        bundleIdentifier == "com.eliophan.pillbox"
     }
 
     public var suppressExpansion: Bool {
