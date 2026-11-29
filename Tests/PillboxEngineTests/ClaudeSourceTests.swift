@@ -196,12 +196,12 @@ struct ClaudeSourceTests {
         let engine = Engine(sources: [ClaudeSource()], environment: fixture.environment)
 
         let snapshot = engine.refresh()
-        let byProject = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.project, $0) })
+        let byProject = Dictionary(uniqueKeysWithValues: snapshot.sessions.filter { $0.product == .claude }.map { ($0.project, $0) })
 
         #expect(byProject["harbor"]?.state == .working)
         #expect(byProject["harbor"]?.host == .terminal)
         #expect(byProject["studio"]?.state == .done)
         #expect(byProject["studio"]?.host == .app)
-        #expect(snapshot.pill == .working(count: 1, products: [.claude]))
+        #expect(snapshot.pill == .working(count: 2, products: [.claude, .t3]))
     }
 }

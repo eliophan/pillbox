@@ -100,4 +100,23 @@ struct AttributionTests {
                                       arguments: ["claude", "--session-id=\(transcript.sessionId)"])]
         #expect(h.claudeEngine().refresh().sessions.first?.host == .app)
     }
+
+    @Test("the checked-in home shows one row per T3 session and keeps the same-directory terminal")
+    func fixtureHome() throws {
+        let fixture = try FixtureTree.load()
+        let engine = Engine(sources: [ClaudeSource(), CodexSource(), T3Source()], environment: fixture.environment)
+        let rows = engine.refresh().sessions
+        #expect(rows.count == 9)
+
+        let harbor = rows.filter { $0.project == "harbor" }
+        #expect(harbor.count == 2)
+        #expect(harbor.contains { $0.product == .claude && $0.host == .terminal && $0.state == .working })
+        let hostedClaude = try #require(harbor.first { $0.id == "t3:fx-working" })
+        #expect(hostedClaude.host == .t3 && hostedClaude.provider == .claude)
+
+        let hostedCodex = try #require(rows.first { $0.id == "t3:fx-approval" })
+        #expect(hostedCodex.host == .t3 && hostedCodex.provider == .codex)
+        #expect(hostedCodex.state == .needsYou(.approval))
+        #expect(!rows.contains { $0.title.hasPrefix("Provider copy:") })
+    }
 }

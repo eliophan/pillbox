@@ -183,13 +183,13 @@ struct CodexSourceTests {
         let engine = Engine(sources: [CodexSource()], environment: fixture.environment)
 
         let snapshot = engine.refresh()
-        let byProject = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.project, $0) })
+        let byProject = Dictionary(uniqueKeysWithValues: snapshot.sessions.filter { $0.product == .codex }.map { ($0.project, $0) })
 
         #expect(byProject["atlas"]?.state == .working)
         #expect(byProject["atlas"]?.host == .terminal)
         #expect(byProject["ledger"]?.state == .done)
         #expect(byProject["notes"]?.host == .app)
-        #expect(snapshot.pill == .working(count: 2, products: [.codex]))
+        #expect(snapshot.pill == .working(count: 3, products: [.t3, .codex]))
     }
 }
 

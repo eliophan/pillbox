@@ -26,7 +26,7 @@ PILLBOX_DATA_ROOT="$PWD/Fixtures/home" swift run Pillbox --open-panel
 
 `PILLBOX_DATA_ROOT` replaces the home directory as the root for agent data (`<root>/.codex/sessions`, and so on). A root that holds `pillbox-fixture.json` also pins the clock and the process list, so the fixture works whenever you run it. See `Sources/PillboxEngine/FixtureTree.swift`. `Fixtures/home` has a working terminal Codex session (`atlas`), a done one (`ledger`), and a working Codex Desktop session (`notes`).
 
-`Fixtures/home/.t3` holds a small T3 Code database with one thread per state. Rebuild it with `Scripts/make-t3-fixture.sh`, which loads `Fixtures/t3/schema.sql` and `seed.sql`.
+`Fixtures/home/.t3` holds a small T3 Code database with one thread per state. The working Claude and approval Codex threads each have a matching provider file. The T3 Claude thread shares `harbor` with a separate terminal Claude session. Rebuild the database with `Scripts/make-t3-fixture.sh`, which loads `Fixtures/t3/schema.sql` and `seed.sql`.
 
 Verification hooks: the pill button has accessibility identifier `pillbox.pill`, and the panel window has `pillbox.panel`.
 
