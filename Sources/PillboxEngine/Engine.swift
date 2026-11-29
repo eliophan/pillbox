@@ -104,6 +104,7 @@ public final class Engine: @unchecked Sendable {
     private var acknowledged: [String: Date] = [:]
     private var currentDone: [String: Date] = [:]
     private var hooks: [String: (HookEvent, Date)] = [:]
+    private var bindings: [String: (AgentSession, RunningProcess)] = [:]
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
         self.sources = sources
@@ -125,15 +126,36 @@ public final class Engine: @unchecked Sendable {
         let suppressed = environment.suppressExpansion()
         lock.lock()
         defer { lock.unlock() }
-        let bound = raw.map { session in
+        var attributedProcesses = processes
+        var candidates = raw
+        let rawIDs = Set(raw.map(\.id))
+        for (id, (session, previous)) in bindings {
+            guard let process = processes.first(where: { $0.pid == previous.pid && $0.name == previous.name && $0.startedAt == previous.startedAt }),
+                  let cwd = session.sourceCwd else { continue }
+            if !rawIDs.contains(id) { candidates.append(session) }
+            if process.cwd != cwd {
+                var remembered = process
+                remembered.cwd = cwd
+                attributedProcesses.append(remembered)
+            }
+        }
+        let bound = candidates.map { session in
             var session = session
             if let event = hooks.values.map(\.0).first(where: { event in
                 event.source == (session.provider?.rawValue ?? session.product.rawValue)
                     && (session.sourceSessionID == event.sessionId || session.id == event.sessionId)
             }) { session.terminalPID = event.pid }
+            else if let binding = bindings[session.id], attributedProcesses.contains(where: { $0.pid == binding.1.pid && $0.name == binding.1.name && $0.startedAt == binding.1.startedAt }) {
+                session.terminalPID = binding.1.pid
+            }
             return session
         }
-        var sessions = Self.attribute(bound, processes: processes, now: now)
+        var sessions = Self.attribute(bound, processes: attributedProcesses, now: now)
+        bindings = Dictionary(sessions.compactMap { session in
+            guard session.host == .terminal, session.state != .ended, let pid = session.terminalPID,
+                  let process = processes.first(where: { $0.pid == pid }) else { return nil }
+            return (session.id, (session, process))
+        }, uniquingKeysWith: { _, last in last })
         for (key, (event, received)) in hooks {
             guard let state = event.state else { continue }
             if let index = sessions.firstIndex(where: { session in

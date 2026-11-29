@@ -154,6 +154,17 @@ struct AttributionTests {
     #expect(rows.first { $0.id == "new" }?.terminalPID == 10)
     #expect(rows.first { $0.id == "old" }?.state == .ended)
 }
+@Test func liveBoundSessionSurvivesCutoffWhenCwdBecomesUnreadable() throws {
+    let h = Harness()
+    h.writeRollout(lines: [Rollout.taskStarted(at: h.now)])
+    h.processes = [RunningProcess(pid: 42, name: "codex", cwd: "/Users/dev/atlas", startedAt: h.now)]
+    let engine = h.engine()
+    #expect(try #require(engine.refresh().sessions.first).terminalPID == 42)
+    h.advance(25 * 3600)
+    h.processes = [RunningProcess(pid: 42, name: "codex", cwd: nil, startedAt: Harness.t0)]
+    let row = try #require(engine.refresh().sessions.first)
+    #expect(row.state == .working && row.terminalPID == 42)
+}
 private struct TimedSessionsSource: AgentSource {
     let now: Date
     func sessions(in environment: EngineEnvironment) -> [AgentSession] {
