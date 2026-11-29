@@ -22,6 +22,7 @@ struct HookTests {
     @Test(arguments: [
         ("tool_use", SessionState.needsYou(.approval)),
         ("prompt", .working),
+        ("tool_result", .working),
         ("end_turn", .done),
     ])
     func claudeApprovalAfterTranscriptWrite(laterRecord: String, expected: SessionState) throws {
@@ -39,9 +40,41 @@ struct HookTests {
         try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
 
         h.advance(2)
-        let line = laterRecord == "prompt"
-            ? transcript.prompt("Try another approach", at: h.now)
-            : transcript.assistant(stopReason: laterRecord, at: h.now)
+        let line = switch laterRecord {
+        case "prompt": transcript.prompt("Try another approach", at: h.now)
+        case "tool_result": transcript.toolResult(at: h.now)
+        default: transcript.assistant(stopReason: laterRecord, at: h.now)
+        }
+        h.append([line], to: url)
+
+        let after = try #require(engine.refresh().sessions.first { $0.id == before.id })
+        #expect(after.state == expected)
+    }
+
+    @Test(arguments: [
+        ("function_call", SessionState.needsYou(.approval)),
+        ("function_call_output", .working),
+        ("custom_tool_call_output", .working),
+    ])
+    func codexApprovalAfterRolloutWrite(laterRecord: String, expected: SessionState) throws {
+        let h = Harness()
+        let id = "01a226ef-0c48-7c13-b969-6cdb74e5c4b3"
+        let cwd = "/Users/dev/atlas"
+        let url = h.writeRollout(id: id, cwd: cwd, lines: [Rollout.taskStarted(at: h.now)])
+        h.processes = [RunningProcess(pid: 42, name: "codex", cwd: cwd, startedAt: h.now)]
+        let engine = h.engine()
+        let before = try #require(engine.refresh().sessions.first { $0.sourceSessionID == id })
+        try #require(before.state == .working)
+
+        h.advance(1)
+        engine.ingest(HookEvent(version: 1, event: "approval", sessionId: id, cwd: cwd,
+                                source: "codex", title: nil, pid: nil))
+        try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
+
+        h.advance(2)
+        let line = laterRecord == "function_call"
+            ? Rollout.functionCall(at: h.now)
+            : Rollout.toolOutput(at: h.now, custom: laterRecord == "custom_tool_call_output")
         h.append([line], to: url)
 
         let after = try #require(engine.refresh().sessions.first { $0.id == before.id })

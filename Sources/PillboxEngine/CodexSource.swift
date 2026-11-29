@@ -19,6 +19,8 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
     private struct Turn {
         var working: Bool
         var at: Date
+        /// The latest tool output after the turn event: the agent resumed after a permission or tool wait.
+        var resumedAt: Date?
     }
 
     private let lock = NSLock()
@@ -86,7 +88,7 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
             sourceMarker: parsed.originator, sourceSessionID: file.sourceID, sourceCwd: parsed.cwd
         )
         session.sourceStartedAt = parsed.startedAt
-        session.turnEventAt = turn.at
+        session.turnEventAt = turn.working ? max(turn.at, turn.resumedAt ?? turn.at) : turn.at
         return session
     }
 
@@ -199,15 +201,19 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
     /// Finds the last turn event by reading backwards in growing windows.
     private static func lastTurn(_ handle: FileHandle, size: Int, dates: DateParser) -> Turn? {
         var window = 256 * 1024
+        var resumedAt: Date?
         while true {
             let length = min(window, size)
             let offset = size - length
             try? handle.seek(toOffset: UInt64(offset))
             guard let data = try? handle.read(upToCount: length) else { return nil }
+            resumedAt = nil
             var lines = data.split(separator: 0x0A, omittingEmptySubsequences: true)
             if offset > 0, !lines.isEmpty { lines.removeFirst() } // partial first line
             for line in lines.reversed() {
-                guard let turn = turnEvent(line, dates: dates) else { continue }
+                if resumedAt == nil, let output = toolOutputAt(line, dates: dates) { resumedAt = output }
+                guard var turn = turnEvent(line, dates: dates) else { continue }
+                turn.resumedAt = resumedAt
                 return turn
             }
             if offset == 0 || window >= tailLimit { return nil }
@@ -216,6 +222,19 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
     }
 
     private static let markers = ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\""].map { Data($0.utf8) }
+
+    private static let outputMarkers = ["\"function_call_output\"", "\"custom_tool_call_output\""].map { Data($0.utf8) }
+
+    /// When a tool output was recorded, which Codex only does once the call has run (after any approval).
+    private static func toolOutputAt(_ line: Data, dates: DateParser) -> Date? {
+        guard outputMarkers.contains(where: { line.range(of: $0) != nil }),
+              let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              object["type"] as? String == "response_item",
+              let payload = object["payload"] as? [String: Any],
+              let kind = payload["type"] as? String, kind == "function_call_output" || kind == "custom_tool_call_output"
+        else { return nil }
+        return dates.parse(object["timestamp"] as? String)
+    }
 
     private static func turnEvent(_ line: Data, dates: DateParser) -> Turn? {
         guard markers.contains(where: { line.range(of: $0) != nil }),
