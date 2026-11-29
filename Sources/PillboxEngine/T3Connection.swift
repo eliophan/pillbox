@@ -12,6 +12,7 @@ public final class T3Connection: AgentSource, @unchecked Sendable {
     private var shell = T3Shell()
     private var environmentID: String?
     private var connected = false
+    private var generation = 0
 
     public init(dataRoot: URL) {
         root = dataRoot; store = KeychainCredentialStore(); transport = T3URLSessionHTTP()
@@ -20,7 +21,7 @@ public final class T3Connection: AgentSource, @unchecked Sendable {
     }
     public var usesPairing: Bool { lock.withLock { paired } }
     public func setUsesPairing(_ value: Bool) {
-        lock.withLock { paired = value; connected = false; shell = T3Shell(); task?.cancel(); task = nil }
+        lock.withLock { generation += 1; paired = value; connected = false; shell = T3Shell(); task?.cancel(); task = nil }
         UserDefaults.standard.set(value, forKey: "t3.paired")
         if value { start() }
     }
@@ -44,10 +45,11 @@ public final class T3Connection: AgentSource, @unchecked Sendable {
         }
     }
     private func start() {
-        let newTask = Task { [weak self] in guard let self else { return }; await self.run() }
+        let current = lock.withLock { generation }
+        let newTask = Task { [weak self] in guard let self else { return }; await self.run(generation: current) }
         lock.withLock { task = newTask }
     }
-    private func run() async {
+    private func run(generation: Int) async {
         var reducer = T3Shell()
         while !Task.isCancelled {
             do {
@@ -59,12 +61,15 @@ public final class T3Connection: AgentSource, @unchecked Sendable {
                 do {
                     try await T3Stream.consume(socket: socket, shell: &reducer) { [weak self] shell in
                         guard !Task.isCancelled, shell.sequence != nil else { return }
-                        self?.lock.withLock { self?.shell = shell; self?.environmentID = id; self?.connected = true }
+                        self?.lock.withLock {
+                            guard self?.generation == generation else { return }
+                            self?.shell = shell; self?.environmentID = id; self?.connected = true
+                        }
                     }
                 } catch { await socket.close(); throw error }
                 await socket.close()
             } catch {
-                lock.withLock { connected = false }
+                lock.withLock { if self.generation == generation { connected = false } }
             }
             if !Task.isCancelled { try? await Task.sleep(for: .seconds(2)) }
         }
