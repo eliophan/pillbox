@@ -17,6 +17,7 @@ enum LaunchConfig {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var presenter: StatusItemPresenter!
     private let settingsWindow = SettingsWindow()
+    private var alertsWindow: AlertsWindow!
     private var engine: Engine!
     private var timer: Timer?
     private var hookListener: DispatchSourceRead?
@@ -30,6 +31,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if FixtureTree.isFixture(environment.dataRoot) { sources.append(DebugSource()) }
         engine = Engine(sources: sources, environment: environment)
         presenter = StatusItemPresenter()
+        alertsWindow = AlertsWindow(root: environment.dataRoot)
+        presenter.alertsEnabled = alertsWindow.enabled()
+        alertsWindow.onChange = { [weak self] in guard let self else { return }; self.presenter.alertsEnabled = self.alertsWindow.enabled() }
+        presenter.onAlerts = { [weak self] in self?.alertsWindow.show() }
+        presenter.onDisableAlerts = { [weak self] in self?.alertsWindow.disable() }
         presenter.onSettings = { [weak self] in self?.settingsWindow.show() }
         hookListener = HookSocket.listen { [weak self, engine] event in
             engine?.ingest(event)

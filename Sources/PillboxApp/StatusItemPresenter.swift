@@ -34,6 +34,9 @@ final class StatusItemPresenter: Presenter {
     /// Tells the engine the user pinned the panel open (true) or closed it (false).
     var onPin: (Bool) -> Void = { _ in }
     var onSettings: () -> Void = {}
+    var onAlerts: () -> Void = {}
+    var onDisableAlerts: () -> Void = {}
+    var alertsEnabled: Bool { get { model.alertsEnabled } set { model.alertsEnabled = newValue } }
 
     var onSelect: (AgentSession) -> Void = { _ in }
 
@@ -52,6 +55,8 @@ final class StatusItemPresenter: Presenter {
         panel.setAccessibilityIdentifier(AccessibilityID.panel)
         panel.setAccessibilityLabel(String(localized: "Pillbox sessions", bundle: .module))
 
+        model.onAlerts = { [weak self] in self?.hidePanel(); self?.onAlerts() }
+        model.onDisableAlerts = { [weak self] in self?.onDisableAlerts() }
         model.onSettings = { [weak self] in self?.hidePanel(); self?.onSettings() }
         model.onSelect = { [weak self] session in self?.onSelect(session) }
         model.onReview = { [weak self] in self?.pinOpen() }
