@@ -71,7 +71,7 @@ struct CodexSourceTests {
         #expect(h.engine().refresh().sessions.first?.state == .done)
     }
 
-    @Test("originator maps to host: terminal Codex, Codex Desktop app, T3 excluded")
+    @Test("originator maps to host: terminal Codex, Codex Desktop app, T3 attributed")
     func originatorMapsToHost() {
         let h = Harness()
         let turn = [Rollout.taskStarted(at: h.now)]
@@ -87,7 +87,7 @@ struct CodexSourceTests {
         let sessions = h.engine().refresh().sessions
         let hosts = Dictionary(uniqueKeysWithValues: sessions.map { ($0.project, $0.host) })
 
-        #expect(hosts == ["atlas": .terminal, "notes": .app, "exec": .terminal])
+        #expect(hosts == ["atlas": .terminal, "notes": .app, "exec": .terminal, "other": .t3])
     }
 
     @Test("the title skips injected AGENTS.md and environment messages")
@@ -186,13 +186,13 @@ struct CodexSourceTests {
         let engine = Engine(sources: [CodexSource()], environment: fixture.environment)
 
         let snapshot = engine.refresh()
-        let byProject = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.project, $0) })
+        let byProject = Dictionary(uniqueKeysWithValues: snapshot.sessions.filter { $0.product == .codex }.map { ($0.project, $0) })
 
         #expect(byProject["atlas"]?.state == .working)
         #expect(byProject["atlas"]?.host == .terminal)
         #expect(byProject["ledger"]?.state == .done)
         #expect(byProject["notes"]?.host == .app)
-        #expect(snapshot.pill == .working(count: 2, products: [.codex]))
+        #expect(snapshot.pill == .working(count: 3, products: [.t3, .codex]))
     }
 }
 

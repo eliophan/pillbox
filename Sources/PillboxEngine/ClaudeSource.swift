@@ -7,10 +7,7 @@ import Foundation
 ///   still mid-turn means working. Bookkeeping records, meta/local-command messages, and sidechain
 ///   (sub-agent) records are skipped, so late or trailing writes never flip a finished turn.
 /// - Nothing infers "done" from silence, so a long tool call with no transcript writes stays working.
-/// - Host comes from `entrypoint`: `claude-desktop` is the app, `t3-code` is excluded (T3 owns those
-///   sessions), anything else is a terminal.
-/// - A terminal session ends when no `claude` process runs in its cwd. A desktop-app session has no
-///   process of its own, so it ends after 30 minutes without file activity.
+/// - The engine uses the entrypoint and process snapshot to assign hosts and track liveness.
 public final class ClaudeSource: AgentSource, @unchecked Sendable {
     /// Transcripts untouched for longer than this are not read at all.
     static let lookback: TimeInterval = 24 * 3600
@@ -49,7 +46,7 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         var live: Set<String> = []
-        var raw: [(session: AgentSession, cwd: String)] = []
+        var raw: [AgentSession] = []
         for file in found {
             live.insert(file.path)
             let parsed: Parsed?
@@ -59,37 +56,21 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
                 parsed = Self.parse(url: URL(fileURLWithPath: file.path))
                 cache[file.path] = CacheEntry(modified: file.modified, size: file.size, parsed: parsed)
             }
-            guard let parsed, let turn = parsed.turn, let session = Self.session(from: parsed, turn: turn, file: file, now: now) else { continue }
-            raw.append((session, parsed.cwd))
+            guard let parsed, let turn = parsed.turn else { continue }
+            raw.append(Self.session(from: parsed, turn: turn, file: file, now: now))
         }
         cache = cache.filter { live.contains($0.key) }
-
-        let alive = Self.aliveTerminalSessions(raw, processes: environment.processes())
-        return raw.map { entry in
-            var s = entry.session
-            switch s.host {
-            case .terminal:
-                if let pid = alive[s.id] { s.terminalPID = pid } else { s.state = .ended }
-            default: break
-            }
-            return s
-        }
+        return raw
     }
 
     // MARK: Session mapping
 
-    private static func session(from parsed: Parsed, turn: Turn, file: TranscriptFile, now: Date) -> AgentSession? {
-        let host: Host
-        switch parsed.entrypoint {
-        case "t3-code": return nil
-        case "claude-desktop": host = .app
-        default: host = .terminal
-        }
+    private static func session(from parsed: Parsed, turn: Turn, file: TranscriptFile, now: Date) -> AgentSession {
         let project = URL(fileURLWithPath: parsed.cwd).lastPathComponent
         return AgentSession(
             id: "claude:" + file.path,
             product: .claude,
-            host: host,
+            host: .terminal,
             project: project.isEmpty ? parsed.cwd : project,
             title: parsed.title ?? "Claude session",
             state: turn.working ? .working : .done,
@@ -97,22 +78,9 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
             changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
-            lastFileActivity: min(file.modified, now)
+            lastFileActivity: min(file.modified, now),
+            sourceMarker: parsed.entrypoint, sourceSessionID: URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent, sourceCwd: parsed.cwd
         )
-    }
-
-    /// One live `claude` process in a cwd keeps the newest terminal session there alive.
-    private static func aliveTerminalSessions(_ raw: [(session: AgentSession, cwd: String)], processes: [RunningProcess]) -> [String: Int32] {
-        let terminal = raw.filter { $0.session.host == .terminal }
-        let groups = Dictionary(grouping: processes.filter { $0.name == "claude" && $0.cwd != nil }, by: { $0.cwd! })
-        var result: [String: Int32] = [:]
-        for (cwd, processes) in groups {
-            let sessions = terminal.filter { $0.cwd == cwd }.sorted { $0.session.changed > $1.session.changed }
-            for (session, process) in zip(sessions, processes.sorted { $0.pid < $1.pid }) {
-                result[session.session.id] = process.pid
-            }
-        }
-        return result
     }
 
     // MARK: Files

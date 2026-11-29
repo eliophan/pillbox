@@ -60,14 +60,22 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     public var jumpTarget: URL?
     public var terminalPID: Int32?
     public var lastFileActivity: Date?
+    public var sourceMarker: String?
+    public var sourceSessionID: String?
+    public var sourceCwd: String?
 
     public init(
         id: String, product: Product, host: Host, project: String, title: String,
         state: SessionState, started: Date, changed: Date,
-        provider: Provider? = nil, jumpTarget: URL? = nil, terminalPID: Int32? = nil, lastFileActivity: Date? = nil
+        provider: Provider? = nil, jumpTarget: URL? = nil,
+        terminalPID: Int32? = nil, lastFileActivity: Date? = nil,
+        sourceMarker: String? = nil, sourceSessionID: String? = nil, sourceCwd: String? = nil
     ) {
         self.terminalPID = terminalPID
         self.lastFileActivity = lastFileActivity
+        self.sourceMarker = sourceMarker
+        self.sourceSessionID = sourceSessionID
+        self.sourceCwd = sourceCwd
         self.provider = provider
         self.jumpTarget = jumpTarget
         self.id = id

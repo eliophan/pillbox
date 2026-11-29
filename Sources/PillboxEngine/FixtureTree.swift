@@ -22,7 +22,9 @@ public struct FixtureTree: Sendable {
         }
         return FixtureTree(
             root: root, now: now,
-            processes: manifest.processes.map { RunningProcess(pid: $0.pid, name: $0.name, cwd: $0.cwd) }
+            processes: manifest.processes.map {
+                RunningProcess(pid: $0.pid, name: $0.name, cwd: $0.cwd, ppid: $0.ppid, arguments: $0.arguments ?? [])
+            }
         )
     }
 
@@ -43,7 +45,13 @@ public struct FixtureTree: Sendable {
     }
 
     private struct Manifest: Decodable {
-        struct Process: Decodable { var pid: Int32; var name: String; var cwd: String? }
+        struct Process: Decodable {
+            var pid: Int32
+            var name: String
+            var cwd: String?
+            var ppid: Int32?
+            var arguments: [String]?
+        }
         var now: String
         var processes: [Process]
     }

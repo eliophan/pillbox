@@ -57,6 +57,17 @@ final class T3Harness: @unchecked Sendable {
         """)
     }
 
+    func bind(_ thread: String, driver: String, nativeID: String) {
+        let key = "provider-thread:provider:\(driver):native-thread:pending%3A\(thread)"
+        exec("""
+        UPDATE orchestration_v2_projection_threads SET active_provider_thread_id = '\(key)' WHERE thread_id = '\(thread)';
+        INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, thread_id, provider, status, updated_at, payload_json)
+        VALUES ('\(key)','\(thread)','\(driver)','active','\(iso(-60))',
+          '{"nativeThreadRef":{"driver":"\(driver)","nativeId":"\(nativeID)","strength":"strong"}}');
+        """)
+    }
+
     func request(_ thread: String, kind: String, status: String = "pending") {
         exec("""
         INSERT INTO orchestration_v2_projection_runtime_requests VALUES

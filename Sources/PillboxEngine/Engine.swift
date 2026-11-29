@@ -5,8 +5,12 @@ public struct RunningProcess: Sendable, Hashable {
     public var pid: Int32
     public var name: String
     public var cwd: String?
+    public var ppid: Int32?
+    public var arguments: [String]
 
-    public init(pid: Int32, name: String, cwd: String?) {
+    public init(pid: Int32, name: String, cwd: String?, ppid: Int32? = nil, arguments: [String] = []) {
+        self.ppid = ppid
+        self.arguments = arguments
         self.pid = pid
         self.name = name
         self.cwd = cwd
@@ -108,23 +112,39 @@ public final class Engine: @unchecked Sendable {
         defer { lock.unlock() }
         let now = environment.now()
         var pairing: [Product] = []
-        var sessions = sources
+        let processes = environment.processes()
+        let raw = sources
             .flatMap { source in
                 let sessions = source.sessions(in: environment)
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
+        var sessions = Self.attribute(raw, processes: processes, now: now)
         for (key, (event, received)) in hooks {
             guard let state = event.state else { continue }
             if let index = sessions.firstIndex(where: { session in
-                session.product.rawValue == event.source && (session.id == event.sessionId || session.id.hasSuffix("/\(event.sessionId).jsonl") || session.id.hasSuffix("-\(event.sessionId).jsonl"))
+                let provider = session.provider?.rawValue ?? session.product.rawValue
+                guard provider == event.source else { return false }
+                if let id = session.sourceSessionID { return id == event.sessionId }
+                return session.id == event.sessionId || session.id.hasSuffix("/\(event.sessionId).jsonl")
+                    || session.id.hasSuffix("-\(event.sessionId).jsonl")
             }) {
                 // A newer passive observation supersedes a hook; retain metadata from the source.
-                if sessions[index].state == .ended || sessions[index].changed > received { hooks.removeValue(forKey: key); continue }
+                if sessions[index].jumpTarget != nil && sessions[index].host == .t3
+                    || sessions[index].state == .ended || sessions[index].changed > received {
+                    hooks.removeValue(forKey: key)
+                    continue
+                }
                 sessions[index].state = state
                 sessions[index].changed = received
             } else if let product = Product(rawValue: event.source) {
-                sessions.append(AgentSession(id: event.source + ":hook:" + event.sessionId, product: product, host: .terminal, project: URL(fileURLWithPath: event.cwd).lastPathComponent, title: event.title ?? product.displayName + " session", state: state, started: received, changed: received))
+                let row = AgentSession(
+                    id: event.source + ":hook:" + event.sessionId, product: product, host: .terminal,
+                    project: URL(fileURLWithPath: event.cwd).lastPathComponent,
+                    title: event.title ?? product.displayName + " session", state: state, started: received, changed: received,
+                    sourceSessionID: event.sessionId, sourceCwd: event.cwd
+                )
+                sessions += Self.attribute([row], processes: processes, now: now)
             }
         }
         let visible = sessions
@@ -166,6 +186,109 @@ public final class Engine: @unchecked Sendable {
         guard event.version == 1, event.state != nil, ["claude", "codex"].contains(event.source), !event.sessionId.isEmpty else { return }
         lock.withLock { hooks[event.source + ":" + event.sessionId] = (event, environment.now()) }
 
+    }
+
+    private static func attribute(_ sessions: [AgentSession], processes: [RunningProcess], now: Date) -> [AgentSession] {
+        struct Identity: Hashable {
+            let provider: Provider
+            let id: String
+        }
+        struct TerminalLocation: Hashable {
+            let provider: Provider
+            let cwd: String
+        }
+
+        let t3AppNames: Set<String> = ["T3 Code", "T3 Code (Nightly)", "T3 Code (Dev)"]
+        let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+        func descendsFromT3(_ process: RunningProcess) -> Bool {
+            var parent = process.ppid
+            var seen: Set<Int32> = []
+            while let pid = parent, seen.insert(pid).inserted, let p = byPID[pid] {
+                if t3AppNames.contains(p.name) { return true }
+                parent = p.ppid
+            }
+            return false
+        }
+
+        var t3Processes: Set<Identity> = []
+        var terminalPIDs: [TerminalLocation: [Int32]] = [:]
+        for process in processes {
+            guard let provider = Provider(rawValue: process.name) else { continue }
+            if descendsFromT3(process) {
+                let args = process.arguments.dropFirst().prefix { $0 != "--" }
+                for index in args.indices {
+                    let flag = args[index].split(separator: "=", maxSplits: 1)
+                    guard flag.first == "--session-id" || flag.first == "--resume" else { continue }
+                    let next = args.index(after: index)
+                    if flag.count == 2 {
+                        t3Processes.insert(Identity(provider: provider, id: String(flag[1])))
+                    } else if next < args.endIndex {
+                        t3Processes.insert(Identity(provider: provider, id: args[next]))
+                    }
+                }
+            } else if let cwd = process.cwd {
+                terminalPIDs[TerminalLocation(provider: provider, cwd: cwd), default: []].append(process.pid)
+            }
+        }
+
+        let owned = Set(sessions.compactMap { session -> Identity? in
+            guard session.product == .t3, let provider = session.provider, let id = session.sourceSessionID else { return nil }
+            return Identity(provider: provider, id: id)
+        })
+        var rows: [AgentSession] = []
+        var terminals: [TerminalLocation: [Int]] = [:]
+        for var session in sessions {
+            guard let provider = Provider(rawValue: session.product.rawValue), let cwd = session.sourceCwd else {
+                rows.append(session)
+                continue
+            }
+
+            let identity = session.sourceSessionID.map { Identity(provider: provider, id: $0) }
+            let hasT3Process = identity.map(t3Processes.contains) ?? false
+            switch (provider, session.sourceMarker) {
+            case (.claude, "claude-desktop"), (.codex, "Codex Desktop"):
+                session.host = .app
+            case (.claude, "t3-code"), (.codex, "T3 Code"):
+                session.host = .t3
+            default:
+                session.host = hasT3Process ? .t3 : .terminal
+            }
+            if session.host != .app, identity.map(owned.contains) == true { continue }
+
+            switch session.host {
+            case .terminal:
+                if session.lastFileActivity != nil {
+                    terminals[TerminalLocation(provider: provider, cwd: cwd), default: []].append(rows.count)
+                }
+            case .t3:
+                session.product = .t3
+                session.provider = provider
+                if !hasT3Process, let activity = session.lastFileActivity,
+                   now.timeIntervalSince(activity) >= Self.appInactivityEnd {
+                    session.state = .ended
+                    session.changed = activity.addingTimeInterval(Self.appInactivityEnd)
+                }
+            case .app:
+                break
+            }
+            rows.append(session)
+        }
+
+        // A cwd supplies a liveness estimate for terminal rows after their hosts are settled.
+        for (location, indices) in terminals {
+            let newestFirst = indices.sorted {
+                let a = rows[$0], b = rows[$1]
+                return a.changed == b.changed ? a.id < b.id : a.changed > b.changed
+            }
+            let pids = terminalPIDs[location, default: []].sorted()
+            for (index, pid) in zip(newestFirst, pids) {
+                rows[index].terminalPID = pid
+            }
+            for index in newestFirst.dropFirst(pids.count) {
+                rows[index].state = .ended
+            }
+        }
+        return rows
     }
 
     /// The user opened the panel by clicking the pill or closed it.

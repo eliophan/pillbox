@@ -54,8 +54,9 @@ cmd_shot_panel() { shoot "${1:-panel}" 640; }
 
 cmd_snapshot() {
   local dir="$EVIDENCE/snapshot"; mkdir -p "$dir"
+  local fixture="${1:-$REPO/Fixtures/home}"; shift || true
   cmd_stop >/dev/null 2>&1 || true
-  cmd_launch "${1:-$REPO/Fixtures/home}" "--snapshot-dir=$dir" >/dev/null
+  cmd_launch "$fixture" "--snapshot-dir=$dir" "$@" >/dev/null
   for _ in $(seq 1 30); do [[ -n "$(ls "$dir" 2>/dev/null)" ]] && break; sleep 0.2; done
   sleep 0.5
   ls "$dir"/*.png
@@ -82,5 +83,5 @@ case "${1:-}" in
   snapshot) shift; cmd_snapshot "$@" ;;
   append) shift; cmd_append "$@" ;;
   stop) shift; cmd_stop "$@" ;;
-  *) echo "usage: pillbox-verify build|launch [fixture] [app args]|doctor|shot-pill [name]|shot-panel [name]|snapshot [fixture]|append <rel-path> <line>|stop"; exit 2 ;;
+  *) echo "usage: pillbox-verify build|launch [fixture] [app args]|doctor|shot-pill [name]|shot-panel [name]|snapshot [fixture] [app args]|append <rel-path> <line>|stop"; exit 2 ;;
 esac
