@@ -28,3 +28,11 @@ public struct Settings {
         if enabled { try register() } else { try unregister() }
     }
 }
+
+/// The engine's suppression input. Focus has no public API, so the user's "Don't auto-expand"
+/// setting stands in for it, next to the explicit override and the full screen check.
+public enum ExpansionSuppression {
+    public static func isSuppressed(settings: Settings, environmentFlag: Bool, menuBarVisible: Bool) -> Bool {
+        settings.suppressExpansion || environmentFlag || !menuBarVisible
+    }
+}

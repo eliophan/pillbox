@@ -87,13 +87,12 @@ struct ListPanel: View {
             Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
             HStack {
                 Spacer()
-                Menu {
-                    Button(String(localized: "Settings…", bundle: .module)) { model.onSettings() }
-                    Button(String(localized: "Quit Pillbox", bundle: .module)) { NSApp.terminate(nil) }
-                } label: {
+                Button { model.onSettings() } label: {
                     Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Settings", bundle: .module))
+                .accessibilityIdentifier("pillbox.settings")
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
         }
