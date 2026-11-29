@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import os
 
 public struct HookEvent: Codable, Sendable {
     public let version: Int
@@ -41,7 +42,8 @@ public struct HookEvent: Codable, Sendable {
         case "UserPromptSubmit", "SessionStart": event = "working"
         default: return nil
         }
-        return HookEvent(version: 1, event: event, sessionId: id, cwd: cwd, source: source, title: obj["title"] as? String, pid: (obj["pid"] as? NSNumber)?.int32Value)
+        let title = (obj["title"] as? String).map { String($0.prefix(200)) }
+        return HookEvent(version: 1, event: event, sessionId: id, cwd: cwd, source: source, title: title, pid: (obj["pid"] as? NSNumber)?.int32Value)
     }
 }
 
@@ -98,7 +100,22 @@ public enum HookSocket {
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: DispatchQueue(label: "pillbox.hooks"))
         source.setEventHandler {
             var bytes = [UInt8](repeating: 0, count: 65536)
-            let count = recv(fd, &bytes, bytes.count, 0)
+            var flags: Int32 = 0
+            let count = bytes.withUnsafeMutableBytes { buffer in
+                var vector = iovec(iov_base: buffer.baseAddress, iov_len: buffer.count)
+                return withUnsafeMutablePointer(to: &vector) { pointer in
+                    var message = msghdr()
+                    message.msg_iov = pointer
+                    message.msg_iovlen = 1
+                    let count = recvmsg(fd, &message, 0)
+                    flags = message.msg_flags
+                    return count
+                }
+            }
+            if flags & MSG_TRUNC != 0 {
+                Logger(subsystem: "com.pillbox", category: "hooks").error("Hook frame exceeded 65536 bytes and was truncated")
+                return
+            }
             guard count > 0, let event = try? JSONDecoder().decode(HookEvent.self, from: Data(bytes.prefix(count))), event.version == 1, event.state != nil, !event.sessionId.isEmpty else { return }
             receive(event)
         }
