@@ -9,6 +9,7 @@ final class SnapshotModel: ObservableObject {
     @Published var card: ExpandRequest?
     var onReview: () -> Void = {}
     var onLater: () -> Void = {}
+    var onPair: () -> Void = {}
 }
 
 // MARK: - Pill
@@ -80,13 +81,14 @@ struct ListPanel: View {
                 if index > 0 { Divider().overlay(.white.opacity(0.08)).padding(.horizontal, 12).padding(.top, 6) }
                 let items = snapshot.sessions.filter { $0.product == product }
                 GroupHeader(product: product, items: items)
-                if snapshot.pairingRequired.contains(product) { PairingRow(product: product) }
+                if snapshot.pairingRequired.contains(product) { PairingRow(product: product, action: model.onPair) }
                 ForEach(items) { SessionRow(session: $0, now: snapshot.generatedAt) }
             }
             Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
             HStack {
                 Spacer()
                 Menu {
+                    Button("T3 Connection…", action: model.onPair)
                     Button("Quit Pillbox") { NSApp.terminate(nil) }
                 } label: {
                     Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -123,13 +125,15 @@ private struct GroupHeader: View {
 /// Shown instead of guessed states when a source's data format is not understood.
 private struct PairingRow: View {
     let product: Product
+    let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        Button(action: action) { HStack(spacing: 6) {
             Image(systemName: "link").font(.system(size: 11)).foregroundStyle(.secondary)
             Text("Pair with \(product.pairingName)").font(.system(size: 13)).foregroundStyle(.secondary)
             Spacer()
-        }
+        } }
+        .buttonStyle(.plain)
         .padding(.horizontal, 12).padding(.vertical, 7)
         .accessibilityIdentifier("pillbox.pair.\(product.rawValue)")
     }

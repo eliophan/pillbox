@@ -18,15 +18,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var presenter: StatusItemPresenter!
     private var engine: Engine!
     private var timer: Timer?
+    private var settings: T3SettingsWindow?
     private let queue = DispatchQueue(label: "pillbox.engine")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         let environment = Self.environment()
-        var sources: [any AgentSource] = [ClaudeSource(), CodexSource(), T3Source()]
+        let t3 = T3Connection(dataRoot: environment.dataRoot)
+        var sources: [any AgentSource] = [ClaudeSource(), CodexSource(), t3]
         if FixtureTree.isFixture(environment.dataRoot) { sources.append(DebugSource()) }
         engine = Engine(sources: sources, environment: environment)
         presenter = StatusItemPresenter()
+        settings = T3SettingsWindow(connection: t3)
+        presenter.onPair = { [weak self] in self?.settings?.show() }
         presenter.onPin = { [engine] pinned in engine?.setPanelPinned(pinned) }
 
         refresh()

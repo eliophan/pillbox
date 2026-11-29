@@ -11,6 +11,7 @@ struct T3URLSessionHTTP: T3HTTPTransport {
 struct T3Grant: Codable, Sendable {
     let token: String
     let expiresAt: Date
+    var environmentID: String = ""
 }
 enum T3PairingError: Error { case invalidCode, invalidResponse, rejected, invalidServer }
 struct T3Pairing: Sendable {

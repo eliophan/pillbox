@@ -26,8 +26,9 @@ public final class T3Connection: AgentSource, @unchecked Sendable {
     }
     public func pair(code: String) async throws {
         let base = try T3Pairing.localURL(dataRoot: root)
-        _ = try await descriptor(base)
-        let grant = try await T3Pairing(baseURL: base, transport: transport).exchange(code: code)
+        let id = try await descriptor(base)
+        var grant = try await T3Pairing(baseURL: base, transport: transport).exchange(code: code)
+        grant.environmentID = id
         try store.saveGrant(grant)
         setUsesPairing(true)
     }
@@ -52,11 +53,12 @@ public final class T3Connection: AgentSource, @unchecked Sendable {
             do {
                 let base = try T3Pairing.localURL(dataRoot: root)
                 let id = try await descriptor(base)
-                guard let grant = try store.loadGrant() else { throw T3PairingError.rejected }
+                guard let grant = try store.loadGrant(), grant.environmentID == id else { throw T3PairingError.rejected }
                 let ticket = try await T3Stream.ticket(base: base, grant: grant, transport: transport)
                 let socket = T3URLSocket(url: try T3Stream.socketURL(base: base, ticket: ticket))
                 do {
                     try await T3Stream.consume(socket: socket, shell: &reducer) { [weak self] shell in
+                        guard !Task.isCancelled, shell.sequence != nil else { return }
                         self?.lock.withLock { self?.shell = shell; self?.environmentID = id; self?.connected = true }
                     }
                 } catch { await socket.close(); throw error }

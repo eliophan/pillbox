@@ -44,7 +44,11 @@ enum T3Stream {
         var request = URLRequest(url: base.appendingPathComponent("api/auth/websocket-ticket/rpc"))
         request.httpMethod = "POST"
         request.setValue("Bearer \(grant.token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await transport.data(for: request)
+        var (data, response) = try await transport.data(for: request)
+        if (response as? HTTPURLResponse)?.statusCode == 404 {
+            request.url = base.appendingPathComponent("api/auth/websocket-ticket")
+            (data, response) = try await transport.data(for: request)
+        }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw T3PairingError.rejected }
         struct Ticket: Decodable { let ticket: String; let expiresAt: String }
         let ticket = try JSONDecoder().decode(Ticket.self, from: data)
