@@ -27,10 +27,10 @@ final class AlertsWindow: ObservableObject {
             }
             changes = try store.preview(.install)
             message = nil
-        } catch { message = "Unable to prepare alerts: \(error.localizedDescription)"; changes = [] }
+        } catch { message = String(localized: "Unable to prepare alerts: \(error.localizedDescription)", bundle: .module); changes = [] }
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-            window.title = "Agent alerts"
+            window.title = String(localized: "Agent alerts", bundle: .module)
             window.contentView = NSHostingView(rootView: AlertsView(model: self))
             window.center()
             self.window = window
@@ -43,19 +43,19 @@ final class AlertsWindow: ObservableObject {
         do {
             try store.apply(changes)
             changes = []
-            message = "In Codex, run /hooks once to approve Pillbox's hooks."
+            message = String(localized: "In Codex, run /hooks once to approve Pillbox's hooks.", bundle: .module)
             onChange()
-        } catch { message = "Unable to enable alerts: \(error.localizedDescription)" }
+        } catch { message = String(localized: "Unable to enable alerts: \(error.localizedDescription)", bundle: .module) }
     }
 
     func disable() {
         do { try store.apply(store.preview(.uninstall)); onChange() }
-        catch { message = "Unable to turn off alerts: \(error.localizedDescription)"; showError() }
+        catch { message = String(localized: "Unable to turn off alerts: \(error.localizedDescription)", bundle: .module); showError() }
     }
     func close() { window?.orderOut(nil) }
     private func showError() {
         let alert = NSAlert()
-        alert.messageText = message ?? "Unable to turn off alerts"
+        alert.messageText = message ?? String(localized: "Unable to turn off alerts", bundle: .module)
         alert.runModal()
     }
 }
@@ -64,10 +64,10 @@ private struct AlertsView: View {
     @ObservedObject var model: AlertsWindow
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Get alerts when agents need you").font(.headline)
+            Text("Get alerts when agents need you", bundle: .module).font(.headline)
             if let message = model.message { Text(message).textSelection(.enabled) }
             if !model.changes.isEmpty {
-                Text("Review the changes to your hook files:")
+                Text("Review the changes to your hook files:", bundle: .module)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(model.changes, id: \.url) { change in
@@ -80,8 +80,8 @@ private struct AlertsView: View {
             Spacer()
             HStack {
                 Spacer()
-                Button(model.changes.isEmpty ? "Close" : "Cancel") { model.close() }
-                if !model.changes.isEmpty { Button("Enable") { model.enable() } }
+                Button(model.changes.isEmpty ? String(localized: "Close", bundle: .module) : String(localized: "Cancel", bundle: .module)) { model.close() }
+                if !model.changes.isEmpty { Button(String(localized: "Enable", bundle: .module)) { model.enable() } }
             }
         }.padding(20).frame(minWidth: 500, minHeight: 400)
     }

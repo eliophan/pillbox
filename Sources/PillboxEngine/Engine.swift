@@ -7,8 +7,10 @@ public struct RunningProcess: Sendable, Hashable {
     public var cwd: String?
     public var ppid: Int32?
     public var arguments: [String]
+    public var startedAt: Date?
 
-    public init(pid: Int32, name: String, cwd: String?, ppid: Int32? = nil, arguments: [String] = []) {
+    public init(pid: Int32, name: String, cwd: String?, ppid: Int32? = nil, arguments: [String] = [], startedAt: Date? = nil) {
+        self.startedAt = startedAt
         self.ppid = ppid
         self.arguments = arguments
         self.pid = pid
@@ -96,6 +98,7 @@ public final class Engine: @unchecked Sendable {
     private let sources: [any AgentSource]
     private let environment: EngineEnvironment
     private let lock = NSLock()
+    private let refreshLock = NSLock()
     private var policy = PresentationPolicy()
     private var endedAt: [String: Date] = [:]
     private var acknowledged: [String: Date] = [:]
@@ -108,8 +111,8 @@ public final class Engine: @unchecked Sendable {
     }
 
     public func refresh() -> Snapshot {
-        lock.lock()
-        defer { lock.unlock() }
+        refreshLock.lock()
+        defer { refreshLock.unlock() }
         let now = environment.now()
         var pairing: [Product] = []
         let processes = environment.processes()
@@ -119,7 +122,18 @@ public final class Engine: @unchecked Sendable {
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
-        var sessions = Self.attribute(raw, processes: processes, now: now)
+        let suppressed = environment.suppressExpansion()
+        lock.lock()
+        defer { lock.unlock() }
+        let bound = raw.map { session in
+            var session = session
+            if let event = hooks.values.map(\.0).first(where: { event in
+                event.source == (session.provider?.rawValue ?? session.product.rawValue)
+                    && (session.sourceSessionID == event.sessionId || session.id == event.sessionId)
+            }) { session.terminalPID = event.pid }
+            return session
+        }
+        var sessions = Self.attribute(bound, processes: processes, now: now)
         for (key, (event, received)) in hooks {
             guard let state = event.state else { continue }
             if let index = sessions.firstIndex(where: { session in
@@ -139,12 +153,18 @@ public final class Engine: @unchecked Sendable {
                 sessions[index].changed = received
             } else {
                 let product = Product(rawValue: event.source) ?? .other(event.source)
-                let row = AgentSession(
+                var row = AgentSession(
                     id: event.source + ":hook:" + event.sessionId, product: product, host: .terminal,
                     project: URL(fileURLWithPath: event.cwd).lastPathComponent,
                     title: event.title ?? product.displayName + " session", state: state, started: received, changed: received,
                     sourceSessionID: event.sessionId, sourceCwd: event.cwd
                 )
+                let live = processes.contains { process in
+                    guard process.name == event.source else { return false }
+                    return event.pid.map { process.pid == $0 } ?? (process.cwd == event.cwd)
+                }
+                if !live { row.state = .ended }
+                row.terminalPID = event.pid
                 sessions += Self.attribute([row], processes: processes, now: now)
             }
         }
@@ -173,7 +193,7 @@ public final class Engine: @unchecked Sendable {
             }
             .sorted(by: Self.order)
         currentDone = Dictionary(visible.filter { $0.state == .done }.map { ($0.id, $0.changed) }, uniquingKeysWith: { _, last in last })
-        let presentation = policy.update(sessions: visible, now: now, suppressExpansion: environment.suppressExpansion())
+        let presentation = policy.update(sessions: visible, now: now, suppressExpansion: suppressed)
         return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
     }
 
@@ -212,7 +232,7 @@ public final class Engine: @unchecked Sendable {
         }
 
         var t3Processes: Set<Identity> = []
-        var terminalPIDs: [TerminalLocation: [Int32]] = [:]
+        var terminalPIDs: [TerminalLocation: [RunningProcess]] = [:]
         for process in processes {
             guard let provider = Provider(rawValue: process.name) else { continue }
             if descendsFromT3(process) {
@@ -228,7 +248,7 @@ public final class Engine: @unchecked Sendable {
                     }
                 }
             } else if let cwd = process.cwd {
-                terminalPIDs[TerminalLocation(provider: provider, cwd: cwd), default: []].append(process.pid)
+                terminalPIDs[TerminalLocation(provider: provider, cwd: cwd), default: []].append(process)
             }
         }
 
@@ -277,16 +297,25 @@ public final class Engine: @unchecked Sendable {
 
         // A cwd supplies a liveness estimate for terminal rows after their hosts are settled.
         for (location, indices) in terminals {
-            let newestFirst = indices.sorted {
+            var available = terminalPIDs[location, default: []]
+            let ordered = indices.sorted {
                 let a = rows[$0], b = rows[$1]
-                return a.changed == b.changed ? a.id < b.id : a.changed > b.changed
+                if (a.terminalPID != nil) != (b.terminalPID != nil) { return a.terminalPID != nil }
+                return a.started < b.started
             }
-            let pids = terminalPIDs[location, default: []].sorted()
-            for (index, pid) in zip(newestFirst, pids) {
-                rows[index].terminalPID = pid
-            }
-            for index in newestFirst.dropFirst(pids.count) {
-                rows[index].state = .ended
+            for index in ordered {
+                if let pid = rows[index].terminalPID {
+                    if let match = available.firstIndex(where: { $0.pid == pid }) { available.remove(at: match) }
+                    else { rows[index].state = .ended }
+                    continue
+                }
+                guard !available.isEmpty else { rows[index].state = .ended; continue }
+                let best = available.indices.min { a, b in
+                    let da = available[a].startedAt.map { abs($0.timeIntervalSince(rows[index].started)) } ?? .greatestFiniteMagnitude
+                    let db = available[b].startedAt.map { abs($0.timeIntervalSince(rows[index].started)) } ?? .greatestFiniteMagnitude
+                    return da == db ? available[a].pid < available[b].pid : da < db
+                }!
+                rows[index].terminalPID = available.remove(at: best).pid
             }
         }
         return rows

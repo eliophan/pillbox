@@ -40,7 +40,13 @@ private struct EventLine: View {
     var body: some View {
         let session = event.session
         HStack(alignment: .top, spacing: 10) {
-            ProductLogo(product: session.product, size: 28)
+            ZStack(alignment: .bottomTrailing) {
+                ProductLogo(product: session.product, size: 28)
+                if let provider = session.provider {
+                    ProductLogo(product: provider == .claude ? .claude : .codex, size: 12)
+                        .offset(x: 3, y: 3)
+                }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     StatusIcon(status: status, size: 12)
@@ -49,7 +55,7 @@ private struct EventLine: View {
                     Text(Elapsed.text(from: event.at, to: now)).font(.system(size: 10)).foregroundStyle(.tertiary)
                 }
                 Text(session.title).font(.system(size: 13)).lineLimit(1)
-                Text([session.project, hostTag].compactMap { $0 }.joined(separator: " · "))
+                Text([session.project, session.host.label].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
@@ -71,13 +77,7 @@ private struct EventLine: View {
         }
     }
 
-    private var hostTag: String? {
-        switch event.session.host {
-        case .terminal: String(localized: "Terminal", bundle: .module)
-        case .app: String(localized: "App", bundle: .module)
-        case .t3: nil
-        }
-    }
+
 }
 
 private struct CardButton: View {

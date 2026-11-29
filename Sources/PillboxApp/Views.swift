@@ -53,7 +53,7 @@ struct PillView: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 8)
         .frame(height: 24)
-        .background(Capsule().fill(Color(red: 0.06, green: 0.06, blue: 0.09).opacity(0.62)))
+        .background(Capsule().fill(Color.black.opacity(0.62)))
         .fixedSize()
     }
 }
@@ -90,10 +90,10 @@ struct ListPanel: View {
             Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
             HStack {
                 if model.alertsEnabled {
-                    Text("Alerts on").font(.system(size: 11)).foregroundStyle(.secondary)
-                    Button("Turn off alerts") { model.onDisableAlerts() }.buttonStyle(.plain).font(.system(size: 11))
+                    Text("Alerts on", bundle: .module).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Button(String(localized: "Turn off alerts", bundle: .module)) { model.onDisableAlerts() }.buttonStyle(.plain).font(.system(size: 11))
                 } else {
-                    Button("Get alerts when agents need you") { model.onAlerts() }.buttonStyle(.plain).font(.system(size: 11))
+                    Button(String(localized: "Get alerts when agents need you", bundle: .module)) { model.onAlerts() }.buttonStyle(.plain).font(.system(size: 11))
                 }
                 Spacer()
                 Button { model.onSettings() } label: {
@@ -124,7 +124,7 @@ private struct GroupHeader: View {
             Text(product.displayName.uppercased())
                 .font(.system(size: 10, weight: .semibold)).tracking(0.4).foregroundStyle(.secondary)
             Spacer()
-            if active > 0 { Text("\(active) active", bundle: .module).font(.system(size: 10)).foregroundStyle(.tertiary) }
+            Text("\(active) active", bundle: .module).font(.system(size: 10)).foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
     }
@@ -162,7 +162,7 @@ private struct SessionRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(session.project).font(.system(size: 12)).foregroundStyle(.secondary)
-                if let tag = hostTag { Text(tag).font(.system(size: 10)).foregroundStyle(.tertiary) }
+                if let tag = session.host.label { Text(tag).font(.system(size: 10)).foregroundStyle(.tertiary) }
                 Spacer()
                 if let status { StatusIcon(status: status, size: 11) }
                 Text(statusText(status))
@@ -193,20 +193,15 @@ private struct SessionRow: View {
         }
     }
 
-    private var hostTag: String? {
-        switch session.host {
-        case .terminal: String(localized: "Terminal", bundle: .module)
-        case .app: String(localized: "App", bundle: .module)
-        case .t3: nil
-        }
-    }
+
 
     private func statusText(_ status: Status?) -> String {
         switch status {
         case .working?: String(localized: "Working \(Elapsed.text(from: session.started, to: now))", bundle: .module)
         case .done?: String(localized: "Done · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
-        case .some(let status): status.label
-        case nil: String(localized: "Ended", bundle: .module)
+        case .approval?: String(localized: "Approval · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
+        case .input?: String(localized: "Input · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
+        case nil: String(localized: "Ended · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
         }
     }
 }

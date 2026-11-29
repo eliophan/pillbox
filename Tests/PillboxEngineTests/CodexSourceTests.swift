@@ -176,7 +176,6 @@ struct CodexSourceTests {
     func staleRolloutsIgnored() {
         let h = Harness()
         h.writeRollout(at: h.now.addingTimeInterval(-26 * 3600), lines: [Rollout.taskStarted(at: h.now)])
-        h.processes = [atlas]
         #expect(h.engine().refresh().sessions.isEmpty)
     }
 
@@ -238,4 +237,11 @@ struct PillTests {
 extension Date {
     /// Rollout timestamps carry millisecond precision.
     var roundedToMillis: Date { Date(timeIntervalSince1970: (timeIntervalSince1970 * 1000).rounded() / 1000) }
+}
+
+@Test func oldRolloutWithLiveProcessRemainsVisible() {
+    let h = Harness()
+    h.writeRollout(at: h.now.addingTimeInterval(-90000), lines: [Rollout.taskStarted(at: h.now.addingTimeInterval(-90000))])
+    h.processes = [RunningProcess(pid: 9, name: "codex", cwd: "/Users/dev/atlas")]
+    #expect(h.engine().refresh().sessions.first?.state == .working)
 }

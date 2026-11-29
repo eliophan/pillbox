@@ -8,6 +8,7 @@ public struct HookEvent: Codable, Sendable {
     public let cwd: String
     public let source: String
     public let title: String?
+    public let pid: Int32?
 
     public var state: SessionState? {
         switch event {
@@ -40,7 +41,7 @@ public struct HookEvent: Codable, Sendable {
         case "UserPromptSubmit", "SessionStart": event = "working"
         default: return nil
         }
-        return HookEvent(version: 1, event: event, sessionId: id, cwd: cwd, source: source, title: obj["title"] as? String)
+        return HookEvent(version: 1, event: event, sessionId: id, cwd: cwd, source: source, title: obj["title"] as? String, pid: (obj["pid"] as? NSNumber)?.int32Value)
     }
 }
 

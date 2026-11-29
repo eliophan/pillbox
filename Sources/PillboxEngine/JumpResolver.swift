@@ -37,9 +37,3 @@ public struct JumpResolver {
     }
 }
 
-public struct JumpPerformer {
-    private let activate: (JumpAction) -> Void
-
-    public init(activate: @escaping (JumpAction) -> Void) { self.activate = activate }
-    public func perform(_ action: JumpAction) { activate(action) }
-}

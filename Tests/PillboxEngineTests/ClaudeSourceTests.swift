@@ -163,7 +163,6 @@ struct ClaudeSourceTests {
     func staleTranscriptsIgnored() {
         let h = Harness()
         h.writeTranscript(at: h.now.addingTimeInterval(-26 * 3600), lines: [t.prompt("Go", at: h.now), t.assistant(stopReason: "end_turn", at: h.now)])
-        h.processes = [atlas]
         #expect(h.claudeEngine().refresh().sessions.isEmpty)
     }
 

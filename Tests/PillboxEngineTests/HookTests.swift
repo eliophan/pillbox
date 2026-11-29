@@ -26,8 +26,9 @@ struct HookTests {
 
     @Test func unknownSourceCreatesGenericSession() throws {
         let h = Harness()
+        h.processes = [RunningProcess(pid: 1, name: "gemini", cwd: "/tmp")]
         let engine = Engine(sources: [], environment: h.environment)
-        let event = HookEvent(version: 1, event: "working", sessionId: "xyz", cwd: "/tmp", source: "gemini", title: nil)
+        let event = HookEvent(version: 1, event: "working", sessionId: "xyz", cwd: "/tmp", source: "gemini", title: nil, pid: nil)
         engine.ingest(event)
         let session = try #require(engine.refresh().sessions.first)
         #expect(session.product.displayName == "gemini")
@@ -36,6 +37,7 @@ struct HookTests {
 
     @Test func sessionStartCreatesAndRefreshesWorkingSession() throws {
         let h = Harness()
+        h.processes = [RunningProcess(pid: 1, name: "claude", cwd: "/tmp")]
         let engine = Engine(sources: [], environment: h.environment)
         let start = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"SessionStart"}"#.utf8), source: "claude"))
         engine.ingest(start)
@@ -134,4 +136,38 @@ private final class expectationBox: @unchecked Sendable {
     private var value: HookEvent?
     var event: HookEvent? { lock.withLock { value } }
     func set(_ event: HookEvent) { lock.withLock { value = event }; semaphore.signal() }
+}
+
+private final class SlowSource: AgentSource, @unchecked Sendable {
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    func sessions(in environment: EngineEnvironment) -> [AgentSession] {
+        entered.signal()
+        release.wait()
+        return []
+    }
+}
+
+@Test func hookIngestionDoesNotWaitForSourceIO() throws {
+    let source = SlowSource()
+    let h = Harness()
+    let engine = Engine(sources: [source], environment: h.environment)
+    let event = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"PermissionRequest"}"#.utf8), source: "claude"))
+    let finished = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async { _ = engine.refresh() }
+    #expect(source.entered.wait(timeout: .now() + 2) == .success)
+    DispatchQueue.global().async { engine.ingest(event); finished.signal() }
+    let result = finished.wait(timeout: .now() + 0.3)
+    source.release.signal()
+    #expect(result == .success)
+}
+
+@Test func hookOnlySessionEndsAndHidesWithoutProcess() throws {
+    let h = Harness()
+    let engine = Engine(sources: [], environment: h.environment)
+    let event = try #require(HookEvent.from(payload: Data(#"{"session_id":"absent","cwd":"/tmp/project","hook_event_name":"PermissionRequest"}"#.utf8), source: "claude"))
+    engine.ingest(event)
+    #expect(engine.refresh().sessions.first?.state == .ended)
+    h.advance(601)
+    #expect(engine.refresh().sessions.isEmpty)
 }

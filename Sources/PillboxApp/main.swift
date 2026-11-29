@@ -58,14 +58,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .terminal: target = session.terminalPID.map { .terminal(pid: $0) }
             }
             let resolver = JumpResolver(parent: SystemProcesses.parent, application: { NSRunningApplication(processIdentifier: $0) != nil })
-            let performer = JumpPerformer { action in
+            if let target, let action = resolver.resolve(target) {
                 switch action {
                 case .url(let url): NSWorkspace.shared.open(url)
                 case .process(let pid): NSRunningApplication(processIdentifier: pid)?.activate()
                 case .application(let id): NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
                 }
             }
-            if let target, let action = resolver.resolve(target) { performer.perform(action) }
             self.refresh()
         }
 
