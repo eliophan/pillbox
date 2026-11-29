@@ -119,4 +119,21 @@ struct AttributionTests {
         #expect(hostedCodex.state == .needsYou(.approval))
         #expect(!rows.contains { $0.title.hasPrefix("Provider copy:") })
     }
+
+    @Test("a provider hook without a transcript preserves the single canonical T3 row")
+    func hookDedupe() throws {
+        let t = T3Harness()
+        let id = "6a1d0c1e-2b4f-4c55-9a51-0e3b7f6d9c01"
+        t.thread("thread")
+        t.run("thread", status: "running")
+        t.bind("thread", driver: "claudeAgent", nativeID: id)
+        t.request("thread", kind: "user_input")
+        let engine = Engine(sources: [T3Source(), ClaudeSource()], environment: t.harness.environment)
+        let payload = Data(#"{"session_id":"\#(id)","cwd":"/Users/dev/atlas","hook_event_name":"Stop"}"#.utf8)
+        engine.ingest(try #require(HookEvent.from(payload: payload, source: "claude")))
+
+        let rows = engine.refresh().sessions
+        #expect(rows.map(\.id) == ["t3:thread"])
+        #expect(rows.first?.state == .needsYou(.input))
+    }
 }

@@ -115,16 +115,19 @@ struct CodexSourceTests {
         #expect(engine.refresh().pill == .idle)
     }
 
-    @Test("an ended session hides ten minutes after its last activity")
+    @Test("an ended session hides ten minutes after its process exits")
     func endedSessionHides() {
         let h = Harness()
         h.writeRollout(lines: [Rollout.taskStarted(at: h.now)])
-        h.processes = []
+        h.processes = [atlas]
         let engine = h.engine()
-
+        _ = engine.refresh()
+        h.advance(3600)
+        h.processes = []
+        #expect(engine.refresh().sessions.first?.state == .ended)
         h.advance(9 * 60)
         #expect(engine.refresh().sessions.count == 1)
-        h.advance(2 * 60)
+        h.advance(60)
         #expect(engine.refresh().sessions.isEmpty)
     }
 

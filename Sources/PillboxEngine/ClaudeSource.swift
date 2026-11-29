@@ -78,6 +78,7 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
             changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
+            lastFileActivity: min(file.modified, now),
             sourceMarker: parsed.entrypoint, sourceSessionID: URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent, sourceCwd: parsed.cwd
         )
     }

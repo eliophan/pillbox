@@ -16,18 +16,47 @@ enum LaunchConfig {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var presenter: StatusItemPresenter!
+    private let settingsWindow = SettingsWindow()
     private var engine: Engine!
     private var timer: Timer?
+    private var hookListener: DispatchSourceRead?
     private let queue = DispatchQueue(label: "pillbox.engine")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        settingsWindow.registerOnFirstRun()
         let environment = Self.environment()
         var sources: [any AgentSource] = [ClaudeSource(), CodexSource(), T3Source()]
         if FixtureTree.isFixture(environment.dataRoot) { sources.append(DebugSource()) }
         engine = Engine(sources: sources, environment: environment)
         presenter = StatusItemPresenter()
+        presenter.onSettings = { [weak self] in self?.settingsWindow.show() }
+        hookListener = HookSocket.listen { [weak self, engine] event in
+            engine?.ingest(event)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.refresh() } }
+        }
         presenter.onPin = { [engine] pinned in engine?.setPanelPinned(pinned) }
+
+        presenter.onSelect = { [weak self] session in
+            guard let self else { return }
+            self.engine.acknowledgeDone(session.id)
+            let target: JumpTarget?
+            switch session.host {
+            case .t3: target = session.jumpTarget.map { .url($0) }
+            case .app: target = .app(bundleID: session.product.bundleID)
+            case .terminal: target = session.terminalPID.map { .terminal(pid: $0) }
+            }
+            let resolver = JumpResolver(parent: SystemProcesses.parent, application: { NSRunningApplication(processIdentifier: $0) != nil })
+            let performer = JumpPerformer { action in
+                switch action {
+                case .url(let url): NSWorkspace.shared.open(url)
+                case .process(let pid): NSRunningApplication(processIdentifier: pid)?.activate()
+                case .application(let id): NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
+                }
+            }
+            if let target, let action = resolver.resolve(target) { performer.perform(action) }
+            self.refresh()
+        }
 
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in

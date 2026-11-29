@@ -89,13 +89,18 @@ public protocol Presenter: AnyObject {
 }
 
 public final class Engine: @unchecked Sendable {
-    /// Ended sessions disappear this long after their last activity.
+    /// Ended sessions disappear this long after their end is observed.
     public static let hideEndedAfter: TimeInterval = 10 * 60
+    public static let appInactivityEnd: TimeInterval = 30 * 60
 
     private let sources: [any AgentSource]
     private let environment: EngineEnvironment
     private let lock = NSLock()
     private var policy = PresentationPolicy()
+    private var endedAt: [String: Date] = [:]
+    private var acknowledged: [String: Date] = [:]
+    private var currentDone: [String: Date] = [:]
+    private var hooks: [String: (HookEvent, Date)] = [:]
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
         self.sources = sources
@@ -107,19 +112,80 @@ public final class Engine: @unchecked Sendable {
         defer { lock.unlock() }
         let now = environment.now()
         var pairing: [Product] = []
+        let processes = environment.processes()
         let raw = sources
             .flatMap { source in
                 let sessions = source.sessions(in: environment)
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
-        let visible = Self.attribute(raw, processes: environment.processes(), now: now)
-            .filter { session in
-                session.state != .ended || now.timeIntervalSince(session.changed) < Self.hideEndedAfter
+        var sessions = Self.attribute(raw, processes: processes, now: now)
+        for (key, (event, received)) in hooks {
+            guard let state = event.state else { continue }
+            if let index = sessions.firstIndex(where: { session in
+                let provider = session.provider?.rawValue ?? session.product.rawValue
+                guard provider == event.source else { return false }
+                if let id = session.sourceSessionID { return id == event.sessionId }
+                return session.id == event.sessionId || session.id.hasSuffix("/\(event.sessionId).jsonl")
+                    || session.id.hasSuffix("-\(event.sessionId).jsonl")
+            }) {
+                // A newer passive observation supersedes a hook; retain metadata from the source.
+                if sessions[index].jumpTarget != nil && sessions[index].host == .t3
+                    || sessions[index].state == .ended || sessions[index].changed > received {
+                    hooks.removeValue(forKey: key)
+                    continue
+                }
+                sessions[index].state = state
+                sessions[index].changed = received
+            } else if let product = Product(rawValue: event.source) {
+                let row = AgentSession(
+                    id: event.source + ":hook:" + event.sessionId, product: product, host: .terminal,
+                    project: URL(fileURLWithPath: event.cwd).lastPathComponent,
+                    title: event.title ?? product.displayName + " session", state: state, started: received, changed: received,
+                    sourceSessionID: event.sessionId, sourceCwd: event.cwd
+                )
+                sessions += Self.attribute([row], processes: processes, now: now)
+            }
+        }
+        let visible = sessions
+            .compactMap { session -> AgentSession? in
+                var session = session
+                if session.host == .app, let activity = session.lastFileActivity,
+                   now.timeIntervalSince(activity) >= Self.appInactivityEnd {
+                    session.state = .ended
+                    session.changed = activity.addingTimeInterval(Self.appInactivityEnd)
+                }
+                if session.state == .done, acknowledged[session.id] == session.changed { return nil }
+                if session.state != .done { acknowledged.removeValue(forKey: session.id) }
+                if session.state == .ended {
+                    if session.host == .terminal {
+                        let end = endedAt[session.id] ?? now
+                        endedAt[session.id] = end
+                        session.changed = end
+                    }
+                    guard now.timeIntervalSince(session.changed) < Self.hideEndedAfter else { return nil }
+                } else {
+                    endedAt.removeValue(forKey: session.id)
+                }
+                return session
+
             }
             .sorted(by: Self.order)
+        currentDone = Dictionary(visible.filter { $0.state == .done }.map { ($0.id, $0.changed) }, uniquingKeysWith: { _, last in last })
         let presentation = policy.update(sessions: visible, now: now, suppressExpansion: environment.suppressExpansion())
         return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
+    }
+
+    public func acknowledgeDone(_ id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let changed = currentDone[id] { acknowledged[id] = changed }
+    }
+
+    public func ingest(_ event: HookEvent) {
+        guard event.version == 1, event.state != nil, ["claude", "codex"].contains(event.source), !event.sessionId.isEmpty else { return }
+        lock.withLock { hooks[event.source + ":" + event.sessionId] = (event, environment.now()) }
+
     }
 
     private static func attribute(_ sessions: [AgentSession], processes: [RunningProcess], now: Date) -> [AgentSession] {
@@ -145,7 +211,7 @@ public final class Engine: @unchecked Sendable {
         }
 
         var t3Processes: Set<Identity> = []
-        var terminalCounts: [TerminalLocation: Int] = [:]
+        var terminalPIDs: [TerminalLocation: [Int32]] = [:]
         for process in processes {
             guard let provider = Provider(rawValue: process.name) else { continue }
             if descendsFromT3(process) {
@@ -161,7 +227,7 @@ public final class Engine: @unchecked Sendable {
                     }
                 }
             } else if let cwd = process.cwd {
-                terminalCounts[TerminalLocation(provider: provider, cwd: cwd), default: 0] += 1
+                terminalPIDs[TerminalLocation(provider: provider, cwd: cwd), default: []].append(process.pid)
             }
         }
 
@@ -169,7 +235,6 @@ public final class Engine: @unchecked Sendable {
             guard session.product == .t3, let provider = session.provider, let id = session.sourceSessionID else { return nil }
             return Identity(provider: provider, id: id)
         })
-        let inactivityEnd: TimeInterval = 30 * 60
         var rows: [AgentSession] = []
         var terminals: [TerminalLocation: [Int]] = [:]
         for var session in sessions {
@@ -192,17 +257,19 @@ public final class Engine: @unchecked Sendable {
 
             switch session.host {
             case .terminal:
-                terminals[TerminalLocation(provider: provider, cwd: cwd), default: []].append(rows.count)
+                if session.lastFileActivity != nil {
+                    terminals[TerminalLocation(provider: provider, cwd: cwd), default: []].append(rows.count)
+                }
             case .t3:
                 session.product = .t3
                 session.provider = provider
+                if !hasT3Process, let activity = session.lastFileActivity,
+                   now.timeIntervalSince(activity) >= Self.appInactivityEnd {
+                    session.state = .ended
+                    session.changed = activity.addingTimeInterval(Self.appInactivityEnd)
+                }
             case .app:
                 break
-            }
-            if (session.host == .app || (session.host == .t3 && !hasT3Process)),
-               now.timeIntervalSince(session.changed) > inactivityEnd {
-                session.state = .ended
-                session.changed = session.changed.addingTimeInterval(inactivityEnd)
             }
             rows.append(session)
         }
@@ -213,7 +280,11 @@ public final class Engine: @unchecked Sendable {
                 let a = rows[$0], b = rows[$1]
                 return a.changed == b.changed ? a.id < b.id : a.changed > b.changed
             }
-            for index in newestFirst.dropFirst(terminalCounts[location, default: 0]) {
+            let pids = terminalPIDs[location, default: []].sorted()
+            for (index, pid) in zip(newestFirst, pids) {
+                rows[index].terminalPID = pid
+            }
+            for index in newestFirst.dropFirst(pids.count) {
                 rows[index].state = .ended
             }
         }
