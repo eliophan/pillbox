@@ -22,4 +22,6 @@ The sessions appear in the panel and are counted on the pill as soon as the agen
 ## Gotchas
 
 - Rollouts older than 24 hours are ignored, and the fixture clock is pinned in `pillbox-fixture.json`. A line you append needs a timestamp near the pinned clock.
+- The fixture clock starts at the manifest `now` when the app launches, then runs forward in real time. A hook is stamped with that clock when it arrives. A transcript record that should count as after the hook needs a timestamp of manifest `now` plus the seconds since launch, plus a margin.
+- Claude groups consecutive assistant records into one tool batch until a user record ends it. The harbor transcript ends in an open batch (`toolu_02`). Anything you append right after it joins that batch. Every tool call id must be unique, as in real transcripts.
 - To check the real data read-only, launch without a fixture by running `swift run Pillbox`. Never write into `~/.codex`, `~/.claude`, or `~/.t3`.
