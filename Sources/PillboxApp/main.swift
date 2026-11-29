@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var presenter: StatusItemPresenter!
     private var engine: Engine!
     private var timer: Timer?
+    private var hookListener: DispatchSourceRead?
     private let queue = DispatchQueue(label: "pillbox.engine")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -27,6 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if FixtureTree.isFixture(environment.dataRoot) { sources.append(DebugSource()) }
         engine = Engine(sources: sources, environment: environment)
         presenter = StatusItemPresenter()
+        hookListener = HookSocket.listen { [weak self, engine] event in
+            engine?.ingest(event)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.refresh() } }
+        }
         presenter.onPin = { [engine] pinned in engine?.setPanelPinned(pinned) }
 
         presenter.onSelect = { [weak self] session in

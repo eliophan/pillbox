@@ -1,0 +1,83 @@
+import Foundation
+import Testing
+@testable import PillboxEngine
+
+@Suite("Hook events")
+struct HookTests {
+    @Test(arguments: [
+        ("claude", "PermissionRequest", "", SessionState.needsYou(.approval)),
+        ("claude", "Notification", "permission_prompt", .needsYou(.approval)),
+        ("claude", "Notification", "idle_prompt", .needsYou(.input)),
+        ("claude", "Notification", "elicitation_dialog", .needsYou(.input)),
+        ("claude", "Notification", "agent_needs_input", .needsYou(.input)),
+        ("claude", "Stop", "", .done), ("claude", "SessionEnd", "", .ended),
+        ("claude", "UserPromptSubmit", "", .working),
+        ("codex", "PermissionRequest", "", .needsYou(.approval)),
+        ("codex", "Stop", "", .done), ("codex", "UserPromptSubmit", "", .working),
+    ])
+    func mapping(source: String, name: String, notification: String, expected: SessionState) throws {
+        let payload = try JSONSerialization.data(withJSONObject: ["session_id": "abc", "cwd": "/tmp/p", "hook_event_name": name, "notification_type": notification])
+        let event = try #require(HookEvent.from(payload: payload, source: source))
+        #expect(event.state == expected)
+    }
+
+    @Test func mergesMatchingSession() throws {
+        let h = Harness()
+        let source = LiveSource()
+        source.set("claude:/tmp/abc.jsonl", .working, at: h.now)
+        let engine = Engine(sources: [source], environment: h.environment)
+        let event = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"PermissionRequest"}"#.utf8), source: "claude"))
+        engine.ingest(event)
+        let sessions = engine.refresh().sessions
+        #expect(sessions.count == 1)
+        #expect(sessions.first?.state == .needsYou(.approval))
+        #expect(sessions.first?.title == "title claude:/tmp/abc.jsonl")
+    }
+}
+
+@Suite("Hook executable", .serialized)
+struct HookExecutableTests {
+    func runHook(socketPath: String) throws -> (Int32, TimeInterval) {
+        let process = Process()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        process.executableURL = root.appendingPathComponent(".build/debug/pillbox-hook")
+        process.arguments = ["claude"]
+        var env = ProcessInfo.processInfo.environment
+        env["PILLBOX_HOOK_SOCKET"] = socketPath
+        process.environment = env
+        let input = Pipe()
+        process.standardInput = input
+        let start = Date()
+        try process.run()
+        input.fileHandleForWriting.write(Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"PermissionRequest"}"#.utf8))
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        return (process.terminationStatus, Date().timeIntervalSince(start))
+    }
+
+    @Test func missingSocketExitsQuickly() throws {
+        let (status, duration) = try runHook(socketPath: "/tmp/pillbox-missing-\(UUID().uuidString).sock")
+        #expect(status == 0)
+        #expect(duration < 1)
+    }
+
+    @Test func deliversEvent() throws {
+        let path = "/tmp/pb-\(UUID().uuidString).sock"
+        let received = expectationBox()
+        let listener = try #require(HookSocket.listen(path: path) { event in received.set(event) })
+        defer { listener.cancel() }
+        let (status, _) = try runHook(socketPath: path)
+        #expect(status == 0)
+        #expect(received.semaphore.wait(timeout: .now() + 1) == .success)
+        #expect(received.event?.sessionId == "abc")
+        #expect(received.event?.state == .needsYou(.approval))
+    }
+}
+
+private final class expectationBox: @unchecked Sendable {
+    let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var value: HookEvent?
+    var event: HookEvent? { lock.withLock { value } }
+    func set(_ event: HookEvent) { lock.withLock { value = event }; semaphore.signal() }
+}

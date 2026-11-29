@@ -96,6 +96,7 @@ public final class Engine: @unchecked Sendable {
     private var endedAt: [String: Date] = [:]
     private var acknowledged: [String: Date] = [:]
     private var currentDone: [String: Date] = [:]
+    private var hooks: [String: (HookEvent, Date)] = [:]
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
         self.sources = sources
@@ -107,12 +108,26 @@ public final class Engine: @unchecked Sendable {
         defer { lock.unlock() }
         let now = environment.now()
         var pairing: [Product] = []
-        let visible = sources
+        var sessions = sources
             .flatMap { source in
                 let sessions = source.sessions(in: environment)
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
+        for (key, (event, received)) in hooks {
+            guard let state = event.state else { continue }
+            if let index = sessions.firstIndex(where: { session in
+                session.product.rawValue == event.source && (session.id == event.sessionId || session.id.hasSuffix("/\(event.sessionId).jsonl") || session.id.hasSuffix("-\(event.sessionId).jsonl"))
+            }) {
+                // A newer passive observation supersedes a hook; retain metadata from the source.
+                if sessions[index].state == .ended || sessions[index].changed > received { hooks.removeValue(forKey: key); continue }
+                sessions[index].state = state
+                sessions[index].changed = received
+            } else if let product = Product(rawValue: event.source) {
+                sessions.append(AgentSession(id: event.source + ":hook:" + event.sessionId, product: product, host: .terminal, project: URL(fileURLWithPath: event.cwd).lastPathComponent, title: event.title ?? product.displayName + " session", state: state, started: received, changed: received))
+            }
+        }
+        let visible = sessions
             .compactMap { session -> AgentSession? in
                 var session = session
                 if session.host == .app, let activity = session.lastFileActivity,
@@ -133,6 +148,7 @@ public final class Engine: @unchecked Sendable {
                     endedAt.removeValue(forKey: session.id)
                 }
                 return session
+
             }
             .sorted(by: Self.order)
         currentDone = Dictionary(visible.filter { $0.state == .done }.map { ($0.id, $0.changed) }, uniquingKeysWith: { _, last in last })
@@ -144,6 +160,12 @@ public final class Engine: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if let changed = currentDone[id] { acknowledged[id] = changed }
+    }
+
+    public func ingest(_ event: HookEvent) {
+        guard event.version == 1, event.state != nil, ["claude", "codex"].contains(event.source), !event.sessionId.isEmpty else { return }
+        lock.withLock { hooks[event.source + ":" + event.sessionId] = (event, environment.now()) }
+
     }
 
     /// The user opened the panel by clicking the pill or closed it.

@@ -20,6 +20,20 @@ struct LifecycleJumpTests {
         #expect(engine.refresh().sessions.first?.state == .done)
     }
 
+    @Test func processExitOverridesEarlierHook() throws {
+        let h = Harness()
+        let source = LiveSource()
+        let id = "claude:/tmp/abc.jsonl"
+        source.set(id, .working, at: h.now)
+        let engine = Engine(sources: [source], environment: h.environment)
+        let event = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"Stop"}"#.utf8), source: "claude"))
+        engine.ingest(event)
+        #expect(engine.refresh().sessions.first?.state == .done)
+        h.advance(1)
+        source.set(id, .ended, at: h.now)
+        #expect(engine.refresh().sessions.first?.state == .ended)
+    }
+
     @Test func desktopDoneUsesLastFileActivity() {
         let h = Harness()
         let url = h.writeRollout(originator: "Codex Desktop", lines: [Rollout.taskStarted(at: h.now), Rollout.taskComplete(at: h.now)])
