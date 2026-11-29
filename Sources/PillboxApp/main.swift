@@ -9,6 +9,8 @@ enum LaunchConfig {
     static let openPanelFlag = "--open-panel"
     /// `--snapshot-dir=<dir>` renders the pill and panel to PNGs after launch, for headless checks.
     static let snapshotDirPrefix = "--snapshot-dir="
+    /// `--snapshot-delay=<seconds>` waits before rendering, so a runtime event can land first.
+    static let snapshotDelayPrefix = "--snapshot-delay="
 }
 
 @MainActor
@@ -20,8 +22,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        engine = Engine(sources: [ClaudeSource(), CodexSource(), T3Source()], environment: Self.environment())
+        let environment = Self.environment()
+        var sources: [any AgentSource] = [ClaudeSource(), CodexSource(), T3Source()]
+        if FixtureTree.isFixture(environment.dataRoot) { sources.append(DebugSource()) }
+        engine = Engine(sources: sources, environment: environment)
         presenter = StatusItemPresenter()
+        presenter.onPin = { [engine] pinned in engine?.setPanelPinned(pinned) }
 
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
@@ -29,7 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let flag = CommandLine.arguments.first(where: { $0.hasPrefix(LaunchConfig.snapshotDirPrefix) }) {
             let directory = URL(fileURLWithPath: String(flag.dropFirst(LaunchConfig.snapshotDirPrefix.count)))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [presenter] in
+            let delay = CommandLine.arguments.first { $0.hasPrefix(LaunchConfig.snapshotDelayPrefix) }
+                .flatMap { Double($0.dropFirst(LaunchConfig.snapshotDelayPrefix.count)) } ?? 2
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [presenter] in
                 MainActor.assumeIsolated { try? presenter?.writeSnapshots(to: directory) }
             }
         }
@@ -40,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refresh() {
         let engine = engine!
+        ExpansionGate.update()
         queue.async { [weak self] in
             let snapshot = engine.refresh()
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.presenter.present(snapshot) } }
@@ -50,15 +59,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let path = ProcessInfo.processInfo.environment[LaunchConfig.dataRootVariable], !path.isEmpty else {
             return EngineEnvironment(
                 dataRoot: FileManager.default.homeDirectoryForCurrentUser,
-                processes: { SystemProcesses.list() }
+                processes: { SystemProcesses.list() },
+                suppressExpansion: { ExpansionGate.isSuppressed() }
             )
         }
         let root = URL(fileURLWithPath: path, isDirectory: true)
         // A fixture tree pins the clock and process list; any other root reads live processes.
         if FixtureTree.isFixture(root), let fixture = try? FixtureTree.load(from: root) {
-            return fixture.environment
+            var environment = fixture.environment
+            let fileFlag = environment.suppressExpansion
+            environment.suppressExpansion = { fileFlag() || ExpansionGate.isSuppressed() }
+            return environment
         }
-        return EngineEnvironment(dataRoot: root, processes: { SystemProcesses.list() })
+        return EngineEnvironment(dataRoot: root, processes: { SystemProcesses.list() }, suppressExpansion: { ExpansionGate.isSuppressed() })
     }
 }
 

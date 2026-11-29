@@ -25,7 +25,7 @@ struct ClaudeSourceTests {
         #expect(snapshot.pill == .working(count: 1, products: [.claude]))
     }
 
-    @Test("an end_turn reply turns the session done and idles the pill")
+    @Test("an end_turn reply turns the session done and shows the done pill")
     func endTurnIsDone() {
         let h = Harness()
         let url = h.writeTranscript(lines: [t.prompt("Refactor", at: h.now), t.assistant(stopReason: "tool_use", at: h.now)])
@@ -38,7 +38,7 @@ struct ClaudeSourceTests {
         let snapshot = engine.refresh()
 
         #expect(snapshot.sessions.first?.state == .done)
-        #expect(snapshot.pill == .idle)
+        #expect(snapshot.pill == .done(snapshot.sessions[0], more: 0))
     }
 
     @Test("a new prompt after end_turn is working again")

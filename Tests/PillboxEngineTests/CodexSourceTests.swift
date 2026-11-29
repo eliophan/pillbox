@@ -39,7 +39,12 @@ struct CodexSourceTests {
         let snapshot = engine.refresh()
 
         #expect(snapshot.sessions.first?.state == .done)
-        #expect(snapshot.pill == .idle)
+        guard case .done = snapshot.pill else {
+            Issue.record("expected the done pill right after completion")
+            return
+        }
+        h.advance(5)
+        #expect(engine.refresh().pill == .idle)
     }
 
     @Test("a second turn after task_complete is working again")

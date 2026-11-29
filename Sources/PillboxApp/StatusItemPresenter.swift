@@ -27,6 +27,12 @@ final class StatusItemPresenter: Presenter {
     private let panel: FloatingPanel
     private let panelHost: NSHostingView<ListPanel>
     private var clickMonitor: Any?
+    /// The panel is open because the engine asked for a card, not because the user clicked.
+    private var autoOpened = false
+    /// Expiry of a card the user dismissed with "Later", so the same card does not reopen.
+    private var dismissedUntil = Date.distantPast
+    /// Tells the engine the user pinned the panel open (true) or closed it (false).
+    var onPin: (Bool) -> Void = { _ in }
 
     init() {
         pillHost = PassthroughHostingView(rootView: PillView(model: model))
@@ -43,6 +49,9 @@ final class StatusItemPresenter: Presenter {
         panel.setAccessibilityIdentifier(AccessibilityID.panel)
         panel.setAccessibilityLabel("Pillbox sessions")
 
+        model.onReview = { [weak self] in self?.pinOpen() }
+        model.onLater = { [weak self] in self?.dismissCard() }
+
         guard let button = item.button else { return }
         button.target = self
         button.action = #selector(pillClicked)
@@ -53,6 +62,7 @@ final class StatusItemPresenter: Presenter {
 
     func present(_ snapshot: Snapshot) {
         model.snapshot = snapshot
+        applyExpand(snapshot.expand)
         button?.setAccessibilityLabel(Self.summary(snapshot.pill))
         // SwiftUI sizes itself on the next layout pass; measure after it.
         DispatchQueue.main.async { [weak self] in
@@ -66,11 +76,14 @@ final class StatusItemPresenter: Presenter {
         positionPanel()
         panel.orderFrontRegardless()
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.hidePanel() }
+            MainActor.assumeIsolated { self?.outsideClick() }
         }
     }
 
     func hidePanel() {
+        if !autoOpened { onPin(false) }
+        autoOpened = false
+        model.card = nil
         panel.orderOut(nil)
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
@@ -100,7 +113,39 @@ final class StatusItemPresenter: Presenter {
     private var button: NSStatusBarButton? { item.button }
 
     @objc private func pillClicked() {
-        panel.isVisible ? hidePanel() : showPanel()
+        if panel.isVisible, !autoOpened { hidePanel() } else { pinOpen() }
+    }
+
+    /// A manual click pins the list open. The engine stops sending cards until it closes.
+    private func pinOpen() {
+        autoOpened = false
+        model.card = nil
+        onPin(true)
+        showPanel()
+        DispatchQueue.main.async { [weak self] in self?.positionPanel() }
+    }
+
+    private func outsideClick() {
+        if autoOpened { dismissCard() } else { hidePanel() }
+    }
+
+    private func dismissCard() {
+        dismissedUntil = model.snapshot.expand?.expiresAt ?? dismissedUntil
+        hidePanel()
+    }
+
+    private func applyExpand(_ request: ExpandRequest?) {
+        guard let request else {
+            if autoOpened { hidePanel() }
+            return
+        }
+        guard request.expiresAt > dismissedUntil else { return }
+        model.card = request
+        if !panel.isVisible {
+            autoOpened = true
+            showPanel()
+        }
+        DispatchQueue.main.async { [weak self] in self?.positionPanel() }
     }
 
     private func layoutPill() {
@@ -125,6 +170,7 @@ final class StatusItemPresenter: Presenter {
         case .idle: "No agents working"
         case .working(let count, _): "\(count) working"
         case .needsYou(let session, let more): "\(session.product.displayName) needs you" + (more > 0 ? ", plus \(more) more" : "")
+        case .done(let session, let more): "\(session.product.displayName) finished" + (more > 0 ? ", plus \(more) more" : "")
         }
     }
 }

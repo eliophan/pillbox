@@ -32,8 +32,18 @@ final class Harness: @unchecked Sendable {
 
     func advance(_ seconds: TimeInterval) { now = now.addingTimeInterval(seconds) }
 
+    /// Focus / Do Not Disturb or a full screen app in front.
+    var suppressExpansion: Bool {
+        get { lock.withLock { _suppress } }
+        set { lock.withLock { _suppress = newValue } }
+    }
+    private var _suppress = false
+
     var environment: EngineEnvironment {
-        EngineEnvironment(dataRoot: root, processes: { [self] in processes }, now: { [self] in now })
+        EngineEnvironment(
+            dataRoot: root, processes: { [self] in processes }, now: { [self] in now },
+            suppressExpansion: { [self] in suppressExpansion }
+        )
     }
 
     func engine() -> Engine {

@@ -19,15 +19,19 @@ public struct EngineEnvironment: Sendable {
     public var dataRoot: URL
     public var processes: @Sendable () -> [RunningProcess]
     public var now: @Sendable () -> Date
+    /// True under Focus / Do Not Disturb or when a full screen app is frontmost. Only the pill changes then.
+    public var suppressExpansion: @Sendable () -> Bool
 
     public init(
         dataRoot: URL,
         processes: @escaping @Sendable () -> [RunningProcess],
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        suppressExpansion: @escaping @Sendable () -> Bool = { false }
     ) {
         self.dataRoot = dataRoot
         self.processes = processes
         self.now = now
+        self.suppressExpansion = suppressExpansion
     }
 }
 
@@ -56,17 +60,21 @@ public enum PillState: Sendable, Hashable {
     case working(count: Int, products: [Product])
     /// The first session that needs the user, and how many more wait.
     case needsYou(AgentSession, more: Int)
+    /// A session just finished. Shown for about 4 seconds.
+    case done(AgentSession, more: Int)
 }
 
 /// Everything a `Presenter` needs to draw one frame.
 public struct Snapshot: Sendable, Hashable {
     public var sessions: [AgentSession]
     public var pill: PillState
+    /// Present while the engine wants the panel open on its own with an event card.
+    public var expand: ExpandRequest?
     public var generatedAt: Date
     /// Products whose source could not be read safely and wait for pairing.
     public var pairingRequired: [Product] = []
 
-    public static let empty = Snapshot(sessions: [], pill: .idle, generatedAt: .distantPast)
+    public static let empty = Snapshot(sessions: [], pill: .idle, expand: nil, generatedAt: .distantPast)
 }
 
 /// Draws snapshots. The AppKit implementation lives in the app target; keeping it behind this
@@ -83,6 +91,7 @@ public final class Engine: @unchecked Sendable {
     private let sources: [any AgentSource]
     private let environment: EngineEnvironment
     private let lock = NSLock()
+    private var policy = PresentationPolicy()
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
         self.sources = sources
@@ -104,7 +113,15 @@ public final class Engine: @unchecked Sendable {
                 session.state != .ended || now.timeIntervalSince(session.changed) < Self.hideEndedAfter
             }
             .sorted(by: Self.order)
-        return Snapshot(sessions: visible, pill: Self.pill(for: visible), generatedAt: now, pairingRequired: pairing)
+        let presentation = policy.update(sessions: visible, now: now, suppressExpansion: environment.suppressExpansion())
+        return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
+    }
+
+    /// The user opened the panel by clicking the pill or closed it.
+    public func setPanelPinned(_ pinned: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        policy.setPinned(pinned)
     }
 
     /// Needs-you first, then working, done, ended; newest activity first within each.
@@ -114,9 +131,7 @@ public final class Engine: @unchecked Sendable {
         return a.id < b.id
     }
 
-    static func pill(for sessions: [AgentSession]) -> PillState {
-        let waiting = sessions.filter { if case .needsYou = $0.state { true } else { false } }
-        if let first = waiting.first { return .needsYou(first, more: waiting.count - 1) }
+    static func workingPill(for sessions: [AgentSession]) -> PillState {
         let working = sessions.filter { $0.state == .working }
         guard !working.isEmpty else { return .idle }
         let products = Product.allCases.filter { p in working.contains { $0.product == p } }
