@@ -81,6 +81,26 @@ struct SessionReconciliation {
     }
 }
 
+struct DoneAcknowledgements {
+    private var changes: [String: Date] = [:]
+
+    mutating func acknowledge(_ record: SessionRecord) {
+        guard record.phase == .done else { return }
+        let row = record.observation
+        changes[row.id] = max(row.changed, changes[row.id] ?? row.changed)
+    }
+
+    mutating func visibleSessions(in records: [String: SessionRecord]) -> [AgentSession] {
+        changes = changes.filter { id, changed in
+            records[id].map { $0.observation.changed <= changed } ?? true
+        }
+        return records.values.compactMap { record in
+            if record.phase == .done, changes[record.observation.id] != nil { return nil }
+            return record.session
+        }
+    }
+}
+
 /// An out-of-window file. Reading its cwd is cheaper than parsing the session.
 struct OlderSessionFile {
     let id: String

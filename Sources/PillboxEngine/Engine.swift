@@ -102,8 +102,7 @@ public final class Engine: @unchecked Sendable {
     private let refreshLock = NSLock()
     private var policy = PresentationPolicy()
     private var reconciliation = SessionReconciliation()
-    private var acknowledged: [String: Date] = [:]
-    private var currentDone: [String: Date] = [:]
+    private var acknowledged = DoneAcknowledgements()
     private var pendingHooks: [SourceSessionIdentity: HookObservation] = [:]
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
@@ -152,13 +151,7 @@ public final class Engine: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         reconciliation = next
-        acknowledged = acknowledged.filter { id, changed in
-            next.records[id]?.phase == .done && next.records[id]?.observation.changed == changed
-        }
-        let visible = next.records.values.map(\.session)
-            .filter { acknowledged[$0.id] == nil }
-            .sorted(by: Self.order)
-        currentDone = Dictionary(visible.filter { $0.state == .done }.map { ($0.id, $0.changed) }, uniquingKeysWith: { _, last in last })
+        let visible = acknowledged.visibleSessions(in: next.records).sorted(by: Self.order)
         let presentation = policy.update(sessions: visible, now: now, suppressExpansion: suppressed)
         return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
     }
@@ -166,7 +159,7 @@ public final class Engine: @unchecked Sendable {
     public func acknowledgeDone(_ id: String) {
         lock.lock()
         defer { lock.unlock() }
-        if let changed = currentDone[id] { acknowledged[id] = changed }
+        if let record = reconciliation.records[id] { acknowledged.acknowledge(record) }
     }
 
     public func ingest(_ event: HookEvent) {
