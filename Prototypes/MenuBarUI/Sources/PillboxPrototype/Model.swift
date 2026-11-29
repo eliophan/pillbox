@@ -20,6 +20,35 @@ enum Host: String, CaseIterable {
     }
 }
 
+enum Product: String, CaseIterable {
+    case claude = "Claude", codex = "Codex", t3 = "T3 Code"
+    var bundleID: String {
+        switch self {
+        case .claude: return "com.anthropic.claudefordesktop"
+        case .codex: return "com.openai.codex"
+        case .t3: return "com.t3tools.t3code"
+        }
+    }
+}
+
+extension Host {
+    var product: Product {
+        switch self {
+        case .t3: return .t3
+        case .claude, .claudeApp: return .claude
+        case .codex, .codexApp: return .codex
+        }
+    }
+    /// Where it runs, shown small on the row.
+    var placeLabel: String {
+        switch self {
+        case .claude, .codex: return "Terminal"
+        case .claudeApp, .codexApp: return "App"
+        case .t3: return "T3 Code"
+        }
+    }
+}
+
 enum Provider: String {
     case claude = "Claude", codex = "Codex"
     var symbol: String { self == .claude ? "asterisk" : "chevron.left.forwardslash.chevron.right" }
@@ -74,11 +103,9 @@ enum PanelMode: Equatable { case closed, manual, auto(UUID) }
 
 @MainActor
 final class Store: ObservableObject {
-    static let variants = ["A · Island", "B · Native list", "C · Ticker + feed"]
 
     @Published var sessions: [Session] = []
     @Published var feed: [FeedEvent] = []
-    @Published var variant = 0
     @Published var panel: PanelMode = .closed
     @Published var flash: UUID?          // session briefly shown as "Done" on the pill
     @Published var focusMode = false     // simulates Focus / full screen: no auto-expand
@@ -89,6 +116,32 @@ final class Store: ObservableObject {
     private var flashWork: DispatchWorkItem?
 
     init() { reset() }
+
+    /// Products with at least one active session, most urgent first.
+    var activeProducts: [Product] {
+        let act = active
+        return Product.allCases
+            .filter { p in act.contains { $0.host.product == p } }
+            .sorted { a, b in
+                let an = act.contains { $0.host.product == a && $0.state == .needsYou }
+                let bn = act.contains { $0.host.product == b && $0.state == .needsYou }
+                if an != bn { return an }
+                return act.filter { $0.host.product == a }.count > act.filter { $0.host.product == b }.count
+            }
+    }
+
+    func soloClaude() {
+        let now = Date.now
+        sessions = [
+            Session(host: .claude, provider: .claude, project: "pillbox", title: "Build engine test harness", state: .working, started: now - 420),
+            Session(host: .claude, provider: .claude, project: "dotfiles", title: "Refactor zsh prompt", state: .working, started: now - 95),
+            Session(host: .claudeApp, provider: .claude, project: "notes", title: "Summarize meeting transcript", state: .working, started: now - 800),
+        ]
+        feed = []
+        panel = .closed
+        flash = nil
+        lastAction = "Scenario: Claude only (3 working)"
+    }
 
     var active: [Session] { sessions.filter { $0.state != .done } }
     var needsYou: [Session] { sessions.filter { $0.state == .needsYou } }

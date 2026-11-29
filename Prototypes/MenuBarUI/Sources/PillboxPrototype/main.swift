@@ -56,28 +56,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.store.tick += 1 }
         }
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self else { return e }
-            if e.keyCode == 123 { self.cycle(-1); return nil }
-            if e.keyCode == 124 { self.cycle(1); return nil }
-            return e
-        }
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { if self?.store.panel == .manual { self?.store.panel = .closed } }
         }
         sync()
-        // Screenshot hooks for verification: --variant N --needs-you
+        // Screenshot hooks for verification
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--variant"), i + 1 < args.count, let v = Int(args[i + 1]) { store.variant = v }
+        if args.contains("--solo") { store.soloClaude() }
+        if args.contains("--done") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.store.simulateDone() } }
         if args.contains("--needs-you") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.store.simulateNeedsYou() } }
         if args.contains("--open") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.store.panel = .manual } }
     }
 
     @objc func pillClicked() { store.togglePanel() }
-
-    func cycle(_ d: Int) {
-        store.variant = (store.variant + d + Store.variants.count) % Store.variants.count
-    }
 
     func sync() {
         // Pill size follows its SwiftUI content.
@@ -118,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controls.level = .floating
         controls.isFloatingPanel = true
         controls.becomesKeyOnlyIfNeeded = false
-        controls.contentView = NSHostingView(rootView: ControlBar(store: store, cycle: { [weak self] in self?.cycle($0) }))
+        controls.contentView = NSHostingView(rootView: ControlBar(store: store))
         if let s = NSScreen.main?.visibleFrame {
             controls.setFrameOrigin(NSPoint(x: s.midX - 450, y: s.minY + 40))
         }
@@ -129,24 +120,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// The floating switcher + event simulator. Deliberately looks like a dev tool, not the design.
 struct ControlBar: View {
     @ObservedObject var store: Store
-    let cycle: (Int) -> Void
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
-                Button { cycle(-1) } label: { Image(systemName: "chevron.left") }
-                Text("Variant \(Store.variants[store.variant])").font(.system(size: 13, weight: .semibold, design: .monospaced)).frame(minWidth: 200)
-                Button { cycle(1) } label: { Image(systemName: "chevron.right") }
+                Text("Scenario").font(.system(size: 12, weight: .semibold, design: .monospaced))
+                Button("Mixed") { store.reset() }
+                Button("Claude only") { store.soloClaude() }
                 Divider().frame(height: 18)
                 Button("Needs you") { store.simulateNeedsYou() }
                 Button("Done") { store.simulateDone() }
                 Button("Approve") { store.resolveNeedsYou() }
                 Button("+ Session") { store.addSession() }
                 Toggle("Focus", isOn: $store.focusMode).toggleStyle(.checkbox)
-                Button("Reset") { store.reset() }
             }
             Text("State: \(store.active.count) active · \(store.needsYou.count) need you · panel \(panelText) — \(store.lastAction)")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
-            Text("← → switch variant (click this bar first) · click the pill in the menu bar to open the panel")
+            Text("Click the pill in the menu bar to open the panel · events auto-expand a Live Activity card")
                 .font(.system(size: 10)).foregroundStyle(.tertiary)
         }
         .padding(10)

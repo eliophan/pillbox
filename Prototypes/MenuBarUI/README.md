@@ -6,16 +6,20 @@ This prototype answers one question: what should the Pillbox pill and panel look
 swift run --package-path Prototypes/MenuBarUI
 ```
 
-Use the floating control bar to switch variants (← →) and to simulate agent events:
-- "Needs you"
-- "Done"
-- "Approve"
-- "+ Session"
-- "Focus"
+v2 is a single design. It combines the capsule pill from variant A with the list panel from variant B and uses the Live Activity style. Sessions are grouped by product: Claude, Codex, and T3 Code. Logos come from the real icons of the apps installed on this Mac.
 
-The three variants:
-- A · Island: a black Live Activity capsule. When an event fires, it opens a hero card for that event.
-- B · Native list: a status icon that blends into the menu bar, with one dot per session. The panel looks like Control Center and is grouped by host.
-- C · Ticker + feed: the pill rotates through sessions as text. The panel shows a strip of session chips above an activity feed.
+The pill has four states:
+- One product: logo + "3 working".
+- Several products: stacked logos in the shadcn avatar-group style, plus the total count.
+- Needs you: logo + an orange "Needs you".
+- Done: logo + "✓ Done".
+
+When an event arrives, a single Live Activity card opens on its own. Clicking the pill opens the grouped list.
+
+The control bar has these buttons:
+- Scenario: Mixed, or Claude only.
+- Needs you, Done, Approve.
+- + Session.
+- Focus.
 
 This code is not production code: it has no tests and no persistence. Only the winning decision moves into the real app.
