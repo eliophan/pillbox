@@ -5,6 +5,45 @@ import Testing
 
 @Suite("Hook events")
 struct HookTests {
+    @Test func fixtureClaudeApproval() throws {
+        let fixture = try FixtureTree.load()
+        let engine = Engine(sources: [ClaudeSource()], environment: fixture.environment)
+        let id = "0000bbbb-0000-4000-8000-000000000001"
+        let before = try #require(engine.refresh().sessions.first { $0.sourceSessionID == id && $0.host == .terminal })
+        try #require(before.state == .working)
+
+        engine.ingest(HookEvent(version: 1, event: "approval", sessionId: id, cwd: "/Users/dev/harbor",
+                                source: "claude", title: nil, pid: nil))
+
+        let after = try #require(engine.refresh().sessions.first { $0.id == before.id })
+        #expect(after.state == .needsYou(.approval))
+    }
+
+    @Test(arguments: [false, true])
+    func claudeApprovalAfterTranscriptWrite(newPrompt: Bool) throws {
+        let h = Harness()
+        let transcript = Transcript()
+        let url = h.writeTranscript(lines: [transcript.prompt("Run the checks", at: h.now)])
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd)]
+        let engine = h.claudeEngine()
+        let before = try #require(engine.refresh().sessions.first { $0.sourceSessionID == transcript.sessionId })
+        try #require(before.state == .working)
+
+        h.advance(1)
+        engine.ingest(HookEvent(version: 1, event: "approval", sessionId: transcript.sessionId, cwd: transcript.cwd,
+                                source: "claude", title: nil, pid: nil))
+        try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
+
+        h.advance(2)
+        let line = newPrompt
+            ? transcript.prompt("Try another approach", at: h.now)
+            : transcript.assistant(stopReason: "tool_use", at: h.now)
+        h.append([line], to: url)
+
+        let after = try #require(engine.refresh().sessions.first { $0.id == before.id })
+        #expect(after.state == (newPrompt ? .working : .needsYou(.approval)))
+    }
+
     @Test func oversizedApprovalWithUnresolvedPIDKeepsLiveBinding() throws {
         let h = Harness()
         let id = "01a226ef-0c48-7c13-b969-6cdb74e5c4b3"
