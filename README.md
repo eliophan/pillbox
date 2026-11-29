@@ -4,7 +4,36 @@ A macOS menu bar pill that shows your local AI coding agents: which are working,
 
 Supports Claude Code, Codex CLI, and T3 Code. Install it and it works, no setup required.
 
-> Status: design phase. No code yet. See [docs/DESIGN.md](docs/DESIGN.md).
+> Status: early development. The app skeleton and the passive Codex source exist. See [docs/DESIGN.md](docs/DESIGN.md).
+
+## Develop
+
+Requires macOS 15+ and a Swift 6 toolchain (Xcode).
+
+```sh
+# Build
+swift build
+
+# Test (headless; asserts on engine output only)
+swift test
+
+# Run against your real agent data
+swift run Pillbox
+
+# Run against the checked-in fixture tree, with the list panel open
+PILLBOX_DATA_ROOT="$PWD/Fixtures/home" swift run Pillbox --open-panel
+```
+
+`PILLBOX_DATA_ROOT` replaces the home directory as the root for agent data (`<root>/.codex/sessions`, and so on). A root that holds `pillbox-fixture.json` also pins the clock and the process list, so the fixture works whenever you run it. See `Sources/PillboxEngine/FixtureTree.swift`. `Fixtures/home` has a working terminal Codex session (`atlas`), a done one (`ledger`), and a working Codex Desktop session (`notes`).
+
+Verification hooks: the pill button has accessibility identifier `pillbox.pill`, and the panel window has `pillbox.panel`.
+
+### Layout
+
+- `Sources/PillboxEngine`: UI-free core. `AgentSource`, `AgentSession`, `Engine`, `Presenter`, `CodexSource`.
+- `Sources/PillboxApp`: the menu bar app. `StatusItemPresenter` is the AppKit `Presenter`.
+- `Tests/PillboxEngineTests`: `Harness` builds a fake data root, process list, and clock from real-shaped rollout lines.
+- A future `pillbox-hook` executable gets its own target beside `PillboxApp`.
 
 ## Privacy
 

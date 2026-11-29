@@ -1,0 +1,116 @@
+import Foundation
+
+/// A process seen by the process scan. `cwd` is nil when it cannot be read.
+public struct RunningProcess: Sendable, Hashable {
+    public var pid: Int32
+    public var name: String
+    public var cwd: String?
+
+    public init(pid: Int32, name: String, cwd: String?) {
+        self.pid = pid
+        self.name = name
+        self.cwd = cwd
+    }
+}
+
+/// Everything the engine touches outside itself, injected so tests are hermetic.
+public struct EngineEnvironment: Sendable {
+    /// Replaces the home directory: sources read `<dataRoot>/.codex`, `<dataRoot>/.claude`, and so on.
+    public var dataRoot: URL
+    public var processes: @Sendable () -> [RunningProcess]
+    public var now: @Sendable () -> Date
+
+    public init(
+        dataRoot: URL,
+        processes: @escaping @Sendable () -> [RunningProcess],
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.dataRoot = dataRoot
+        self.processes = processes
+        self.now = now
+    }
+}
+
+/// An adapter for one agent product. Sources are read-only and emit raw sessions.
+/// They may report `.ended`; the engine applies the hide rule.
+public protocol AgentSource: Sendable {
+    func sessions(in environment: EngineEnvironment) -> [AgentSession]
+}
+
+/// What the pill shows.
+public enum PillState: Sendable, Hashable {
+    case idle
+    case working(count: Int, products: [Product])
+    /// The first session that needs the user, and how many more wait.
+    case needsYou(AgentSession, more: Int)
+}
+
+/// Everything a `Presenter` needs to draw one frame.
+public struct Snapshot: Sendable, Hashable {
+    public var sessions: [AgentSession]
+    public var pill: PillState
+    public var generatedAt: Date
+
+    public static let empty = Snapshot(sessions: [], pill: .idle, generatedAt: .distantPast)
+}
+
+/// Draws snapshots. The AppKit implementation lives in the app target; keeping it behind this
+/// seam lets a Live Activity presenter replace it without touching the engine.
+@MainActor
+public protocol Presenter: AnyObject {
+    func present(_ snapshot: Snapshot)
+}
+
+public final class Engine: @unchecked Sendable {
+    /// Ended sessions disappear this long after their last activity.
+    public static let hideEndedAfter: TimeInterval = 10 * 60
+
+    private let sources: [any AgentSource]
+    private let environment: EngineEnvironment
+    private let lock = NSLock()
+
+    public init(sources: [any AgentSource], environment: EngineEnvironment) {
+        self.sources = sources
+        self.environment = environment
+    }
+
+    public func refresh() -> Snapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = environment.now()
+        let visible = sources
+            .flatMap { $0.sessions(in: environment) }
+            .filter { session in
+                session.state != .ended || now.timeIntervalSince(session.changed) < Self.hideEndedAfter
+            }
+            .sorted(by: Self.order)
+        return Snapshot(sessions: visible, pill: Self.pill(for: visible), generatedAt: now)
+    }
+
+    /// Needs-you first, then working, done, ended; newest activity first within each.
+    static func order(_ a: AgentSession, _ b: AgentSession) -> Bool {
+        if a.state.rank != b.state.rank { return a.state.rank < b.state.rank }
+        if a.changed != b.changed { return a.changed > b.changed }
+        return a.id < b.id
+    }
+
+    static func pill(for sessions: [AgentSession]) -> PillState {
+        let waiting = sessions.filter { if case .needsYou = $0.state { true } else { false } }
+        if let first = waiting.first { return .needsYou(first, more: waiting.count - 1) }
+        let working = sessions.filter { $0.state == .working }
+        guard !working.isEmpty else { return .idle }
+        let products = Product.allCases.filter { p in working.contains { $0.product == p } }
+        return .working(count: working.count, products: products)
+    }
+}
+
+extension SessionState {
+    fileprivate var rank: Int {
+        switch self {
+        case .needsYou: 0
+        case .working: 1
+        case .done: 2
+        case .ended: 3
+        }
+    }
+}
