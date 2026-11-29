@@ -2,40 +2,69 @@ import Foundation
 
 /// Reduces T3 shell RPC frames without exposing the transport to the engine.
 struct T3Shell {
+    enum Phase: Equatable {
+        case connecting, syncing, live, reconnecting
+    }
+
+    private(set) var phase: Phase = .connecting
     private(set) var sequence: Int?
-    private(set) var lastFrameWasSnapshot = false
     private var projects: [String: Project] = [:]
     private var threads: [String: Thread] = [:]
 
+    mutating func connect() { phase = .connecting }
+    mutating func sync() { phase = .syncing }
+    mutating func disconnect() { phase = .reconnecting }
+
     mutating func apply(_ frame: String) throws {
-        lastFrameWasSnapshot = false
         let envelope = try JSONDecoder().decode(Envelope.self, from: Data(frame.utf8))
-        guard envelope.tag == "Chunk", envelope.requestId == 0, let values = envelope.values else { return }
+        guard envelope.requestId == 0 else { return }
+        if envelope.tag == "Exit" {
+            disconnect()
+            return
+        }
+        guard envelope.tag == "Chunk", let values = envelope.values else { return }
         for item in values {
             if item.kind == "snapshot", let snapshot = item.snapshot, snapshot.schemaVersion == 1 {
-                lastFrameWasSnapshot = true
-                projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-                threads = Dictionary(snapshot.threads.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-                sequence = snapshot.snapshotSequence
+                if item.resolvedRepositoryIdentityRoots == nil, let rows = snapshot.threads {
+                    projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+                    threads = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+                    sequence = snapshot.snapshotSequence
+                    phase = .live
+                } else {
+                    // Metadata can arrive ahead of replay. Merge projects and keep the thread cursor.
+                    for project in snapshot.projects { projects[project.id] = project }
+                }
+                continue
+            }
+            if item.kind == "synchronized", sequence != nil {
+                // An up-to-date resume may send no deltas at all.
+                phase = .live
                 continue
             }
             guard let cursor = sequence, let next = item.sequence, next > cursor else { continue }
             switch item.kind {
-            case "project.updated": if let project = item.project { projects[project.id] = project }
-            case "project.removed": if let id = item.projectId { projects.removeValue(forKey: id) }
+            case "project.updated":
+                guard let project = item.project else { continue }
+                projects[project.id] = project
+            case "project.removed":
+                guard let id = item.projectId else { continue }
+                projects.removeValue(forKey: id)
             case "thread.updated":
-                if let thread = item.thread {
-                    if item.location == "active" { threads[thread.id] = thread } else { threads.removeValue(forKey: thread.id) }
-                }
-            case "thread.removed": if let id = item.threadId { threads.removeValue(forKey: id) }
+                guard let thread = item.thread else { continue }
+                if item.location == "active" { threads[thread.id] = thread } else { threads.removeValue(forKey: thread.id) }
+            case "thread.removed":
+                guard let id = item.threadId else { continue }
+                threads.removeValue(forKey: id)
             default: continue
             }
             sequence = next
+            phase = .live
         }
     }
 
     func sessions(environmentID: String, now: Date) -> [AgentSession] {
-        threads.values.compactMap { thread in
+        guard phase == .live else { return [] }
+        return threads.values.compactMap { thread in
             guard thread.archivedAt == nil, thread.deletedAt == nil, thread.settledAt == nil,
                   thread.settledOverride != "settled", thread.delegatedFrom == nil,
                   thread.lineage?.relationshipToParent != "subagent", thread.lineage?.sideChat != true,
@@ -72,8 +101,18 @@ struct T3Shell {
         return f.date(from: value) ?? ISO8601DateFormatter().date(from: value)
     }
     private struct Envelope: Decodable { let tag: String; let requestId: Int?; let values: [Item]?; enum CodingKeys: String, CodingKey { case tag = "_tag", requestId, values } }
-    private struct Item: Decodable { let kind: String; let snapshot: Snapshot?; let sequence: Int?; let project: Project?; let projectId: String?; let thread: Thread?; let threadId: String?; let location: String? }
-    private struct Snapshot: Decodable { let schemaVersion: Int; let snapshotSequence: Int; let projects: [Project]; let threads: [Thread] }
+    private struct Item: Decodable {
+        let kind: String
+        let snapshot: Snapshot?
+        let resolvedRepositoryIdentityRoots: [String]?
+        let sequence: Int?
+        let project: Project?
+        let projectId: String?
+        let thread: Thread?
+        let threadId: String?
+        let location: String?
+    }
+    private struct Snapshot: Decodable { let schemaVersion: Int; let snapshotSequence: Int; let projects: [Project]; let threads: [Thread]? }
     private struct Project: Decodable { let id: String; let title: String }
     private struct Request: Decodable { let kind: String }
     private struct Lineage: Decodable { let relationshipToParent: String?; let sideChat: Bool? }
