@@ -163,7 +163,9 @@ public final class Engine: @unchecked Sendable {
                     guard process.name == event.source else { return false }
                     return event.pid.map { process.pid == $0 } ?? (process.cwd == event.cwd)
                 }
-                if !live { row.state = .ended }
+                if Provider(rawValue: event.source) == nil && event.pid == nil {
+                    if now.timeIntervalSince(received) >= Self.appInactivityEnd { row.state = .ended }
+                } else if !live { row.state = .ended }
                 row.terminalPID = event.pid
                 sessions += Self.attribute([row], processes: processes, now: now)
             }

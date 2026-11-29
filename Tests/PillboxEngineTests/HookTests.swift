@@ -5,6 +5,14 @@ import Testing
 
 @Suite("Hook events")
 struct HookTests {
+    @Test func genericHookWithoutPidEndsAfterInactivity() throws {
+        let h = Harness()
+        let engine = Engine(sources: [], environment: h.environment)
+        engine.ingest(HookEvent(version: 1, event: "working", sessionId: "xyz", cwd: "/tmp", source: "gemini", title: nil, pid: nil))
+        #expect(try #require(engine.refresh().sessions.first).state == .working)
+        h.advance(30 * 60)
+        #expect(try #require(engine.refresh().sessions.first).state == .ended)
+    }
     @Test(arguments: [
         ("claude", "PermissionRequest", "", SessionState.needsYou(.approval)),
         ("claude", "Notification", "permission_prompt", .needsYou(.approval)),
