@@ -117,9 +117,11 @@ public final class Engine: @unchecked Sendable {
         let now = environment.now()
         var pairing: [Product] = []
         let processes = environment.processes()
+        var refreshEnvironment = environment
+        refreshEnvironment.processes = { processes }
         let raw = sources
             .flatMap { source in
-                let sessions = source.sessions(in: environment)
+                let sessions = source.sessions(in: refreshEnvironment)
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
@@ -151,6 +153,10 @@ public final class Engine: @unchecked Sendable {
             return session
         }
         var sessions = Self.attribute(bound, processes: attributedProcesses, now: now)
+        sessions.removeAll { session in
+            guard let activity = session.lastFileActivity, now.timeIntervalSince(activity) > 24 * 3600 else { return false }
+            return session.host == .terminal && (session.terminalPID == nil || session.state == .ended)
+        }
         bindings = Dictionary(sessions.compactMap { session in
             guard session.host == .terminal, session.state != .ended, let pid = session.terminalPID,
                   let process = processes.first(where: { $0.pid == pid }) else { return nil }
