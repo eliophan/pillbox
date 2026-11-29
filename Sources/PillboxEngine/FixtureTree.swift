@@ -31,9 +31,15 @@ public struct FixtureTree: Sendable {
         FileManager.default.fileExists(atPath: root.appendingPathComponent(manifestName).path)
     }
 
+    /// The manifest time is when the app launches; the clock then runs forward in real time so
+    /// card timers expire while fixtures stay inside the rollout age window.
     public var environment: EngineEnvironment {
-        let (now, processes) = (now, processes)
-        return EngineEnvironment(dataRoot: root, processes: { processes }, now: { now })
+        let (start, processes, launched) = (now, processes, Date())
+        return EngineEnvironment(
+            dataRoot: root, processes: { processes },
+            now: { start.addingTimeInterval(Date().timeIntervalSince(launched)) },
+            suppressExpansion: { DebugSource.flag(in: root) }
+        )
     }
 
     private struct Manifest: Decodable {

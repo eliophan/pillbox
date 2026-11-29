@@ -1,0 +1,4 @@
+pill button window: Optional((1212.0, 1130.0, 136.0, 39.0))
+pill accessibility id: pillbox.pill
+panel frame: (0.0, 0.0, 0.0, 0.0) visible: false
+panel accessibility id: pillbox.panel

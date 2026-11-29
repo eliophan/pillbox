@@ -5,6 +5,10 @@ import SwiftUI
 @MainActor
 final class SnapshotModel: ObservableObject {
     @Published var snapshot = Snapshot.empty
+    /// The event card to show instead of the list, while the engine's expand request is open.
+    @Published var card: ExpandRequest?
+    var onReview: () -> Void = {}
+    var onLater: () -> Void = {}
 }
 
 // MARK: - Pill
@@ -32,6 +36,11 @@ struct PillView: View {
                 StatusIcon(status: status, size: 11)
                 Text(status.label)
                 if more > 0 { Text("+\(more)").foregroundStyle(.white.opacity(0.6)) }
+            case .done(let session, let more):
+                ProductLogo(product: session.product, size: 16)
+                StatusIcon(status: .done, size: 11)
+                Text("Done")
+                if more > 0 { Text("+\(more)").foregroundStyle(.white.opacity(0.6)) }
             }
         }
         .font(.system(size: 12, weight: .semibold))
@@ -49,6 +58,14 @@ struct ListPanel: View {
     @ObservedObject var model: SnapshotModel
 
     var body: some View {
+        if let card = model.card {
+            EventCardPanel(card: card, now: model.snapshot.generatedAt, onReview: model.onReview, onLater: model.onLater)
+        } else {
+            list
+        }
+    }
+
+    @ViewBuilder private var list: some View {
         let snapshot = model.snapshot
         let groups = Product.allCases.filter { product in snapshot.sessions.contains { $0.product == product } }
         VStack(alignment: .leading, spacing: 0) {
