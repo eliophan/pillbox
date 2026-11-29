@@ -137,3 +137,34 @@ struct AttributionTests {
         #expect(rows.first?.state == .needsYou(.input))
     }
 }
+
+@Test func sameDirectoryMatchesClosestProcessStart() {
+    let h = Harness()
+    let source = TimedSessionsSource(now: h.now)
+    h.processes = [RunningProcess(pid: 10, name: "claude", cwd: "/tmp/p", startedAt: h.now.addingTimeInterval(-10)),
+                   RunningProcess(pid: 20, name: "claude", cwd: "/tmp/p", startedAt: h.now.addingTimeInterval(-100))]
+    let rows = Engine(sources: [source], environment: h.environment).refresh().sessions
+    #expect(rows.first { $0.id == "old" }?.terminalPID == 20)
+    #expect(rows.first { $0.id == "new" }?.terminalPID == 10)
+}
+private struct TimedSessionsSource: AgentSource {
+    let now: Date
+    func sessions(in environment: EngineEnvironment) -> [AgentSession] {
+        [("old", -100.0), ("new", -10.0)].map { id, offset in
+            AgentSession(id: id, product: .claude, host: .terminal, project: "p", title: id, state: .working,
+                         started: now.addingTimeInterval(offset), changed: now, lastFileActivity: now, sourceCwd: "/tmp/p")
+        }
+    }
+}
+
+@Test func hookPIDOverridesStartTimeMatch() throws {
+    let h = Harness()
+    h.processes = [RunningProcess(pid: 10, name: "claude", cwd: "/tmp/p", startedAt: h.now.addingTimeInterval(-10)),
+                   RunningProcess(pid: 20, name: "claude", cwd: "/tmp/p", startedAt: h.now.addingTimeInterval(-100))]
+    let engine = Engine(sources: [TimedSessionsSource(now: h.now)], environment: h.environment)
+    let event = try #require(HookEvent.from(payload: Data(#"{"session_id":"old","cwd":"/tmp/p","pid":10,"hook_event_name":"PermissionRequest"}"#.utf8), source: "claude"))
+    engine.ingest(event)
+    let rows = engine.refresh().sessions
+    #expect(rows.first { $0.id == "old" }?.terminalPID == 10)
+    #expect(rows.first { $0.id == "new" }?.terminalPID == 20)
+}

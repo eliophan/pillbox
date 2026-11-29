@@ -22,8 +22,16 @@ public enum SystemProcesses {
             let name = URL(fileURLWithPath: executable).lastPathComponent
             let provider = names.contains(name)
             return RunningProcess(pid: pid, name: name, cwd: provider ? cwd(of: pid) : nil,
-                                  ppid: ppid, arguments: provider ? arguments(of: pid) : [])
+                                  ppid: ppid, arguments: provider ? arguments(of: pid) : [],
+                                  startedAt: provider ? startTime(of: pid) : nil)
         }
+    }
+
+    private static func startTime(of pid: pid_t) -> Date? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
     }
 
     private static func arguments(of pid: pid_t) -> [String] {

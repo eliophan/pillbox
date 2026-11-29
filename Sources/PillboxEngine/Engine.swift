@@ -7,8 +7,10 @@ public struct RunningProcess: Sendable, Hashable {
     public var cwd: String?
     public var ppid: Int32?
     public var arguments: [String]
+    public var startedAt: Date?
 
-    public init(pid: Int32, name: String, cwd: String?, ppid: Int32? = nil, arguments: [String] = []) {
+    public init(pid: Int32, name: String, cwd: String?, ppid: Int32? = nil, arguments: [String] = [], startedAt: Date? = nil) {
+        self.startedAt = startedAt
         self.ppid = ppid
         self.arguments = arguments
         self.pid = pid
@@ -123,7 +125,15 @@ public final class Engine: @unchecked Sendable {
         let suppressed = environment.suppressExpansion()
         lock.lock()
         defer { lock.unlock() }
-        var sessions = Self.attribute(raw, processes: processes, now: now)
+        let bound = raw.map { session in
+            var session = session
+            if let event = hooks.values.map(\.0).first(where: { event in
+                event.source == (session.provider?.rawValue ?? session.product.rawValue)
+                    && (session.sourceSessionID == event.sessionId || session.id == event.sessionId)
+            }) { session.terminalPID = event.pid }
+            return session
+        }
+        var sessions = Self.attribute(bound, processes: processes, now: now)
         for (key, (event, received)) in hooks {
             guard let state = event.state else { continue }
             if let index = sessions.firstIndex(where: { session in
@@ -221,7 +231,7 @@ public final class Engine: @unchecked Sendable {
         }
 
         var t3Processes: Set<Identity> = []
-        var terminalPIDs: [TerminalLocation: [Int32]] = [:]
+        var terminalPIDs: [TerminalLocation: [RunningProcess]] = [:]
         for process in processes {
             guard let provider = Provider(rawValue: process.name) else { continue }
             if descendsFromT3(process) {
@@ -237,7 +247,7 @@ public final class Engine: @unchecked Sendable {
                     }
                 }
             } else if let cwd = process.cwd {
-                terminalPIDs[TerminalLocation(provider: provider, cwd: cwd), default: []].append(process.pid)
+                terminalPIDs[TerminalLocation(provider: provider, cwd: cwd), default: []].append(process)
             }
         }
 
@@ -286,16 +296,25 @@ public final class Engine: @unchecked Sendable {
 
         // A cwd supplies a liveness estimate for terminal rows after their hosts are settled.
         for (location, indices) in terminals {
-            let newestFirst = indices.sorted {
+            var available = terminalPIDs[location, default: []]
+            let ordered = indices.sorted {
                 let a = rows[$0], b = rows[$1]
-                return a.changed == b.changed ? a.id < b.id : a.changed > b.changed
+                if (a.terminalPID != nil) != (b.terminalPID != nil) { return a.terminalPID != nil }
+                return a.started < b.started
             }
-            let pids = terminalPIDs[location, default: []].sorted()
-            for (index, pid) in zip(newestFirst, pids) {
-                rows[index].terminalPID = pid
-            }
-            for index in newestFirst.dropFirst(pids.count) {
-                rows[index].state = .ended
+            for index in ordered {
+                if let pid = rows[index].terminalPID {
+                    if let match = available.firstIndex(where: { $0.pid == pid }) { available.remove(at: match) }
+                    else { rows[index].state = .ended }
+                    continue
+                }
+                guard !available.isEmpty else { rows[index].state = .ended; continue }
+                let best = available.indices.min { a, b in
+                    let da = available[a].startedAt.map { abs($0.timeIntervalSince(rows[index].started)) } ?? .greatestFiniteMagnitude
+                    let db = available[b].startedAt.map { abs($0.timeIntervalSince(rows[index].started)) } ?? .greatestFiniteMagnitude
+                    return da == db ? available[a].pid < available[b].pid : da < db
+                }!
+                rows[index].terminalPID = available.remove(at: best).pid
             }
         }
         return rows
