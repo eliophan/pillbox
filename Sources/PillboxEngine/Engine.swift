@@ -93,6 +93,8 @@ public final class Engine: @unchecked Sendable {
     private let lock = NSLock()
     private var policy = PresentationPolicy()
     private var endedAt: [String: Date] = [:]
+    private var acknowledged: [String: Date] = [:]
+    private var currentDone: [String: Date] = [:]
 
     public init(sources: [any AgentSource], environment: EngineEnvironment) {
         self.sources = sources
@@ -112,6 +114,8 @@ public final class Engine: @unchecked Sendable {
             }
             .compactMap { session -> AgentSession? in
                 var session = session
+                if session.state == .done, acknowledged[session.id] == session.changed { return nil }
+                if session.state != .done { acknowledged.removeValue(forKey: session.id) }
                 if session.state == .ended {
                     if session.host == .terminal {
                         let end = endedAt[session.id] ?? now
@@ -125,8 +129,15 @@ public final class Engine: @unchecked Sendable {
                 return session
             }
             .sorted(by: Self.order)
+        currentDone = Dictionary(visible.filter { $0.state == .done }.map { ($0.id, $0.changed) }, uniquingKeysWith: { _, last in last })
         let presentation = policy.update(sessions: visible, now: now, suppressExpansion: environment.suppressExpansion())
         return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
+    }
+
+    public func acknowledgeDone(_ id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let changed = currentDone[id] { acknowledged[id] = changed }
     }
 
     /// The user opened the panel by clicking the pill or closed it.
