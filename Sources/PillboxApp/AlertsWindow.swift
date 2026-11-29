@@ -1,0 +1,106 @@
+import AppKit
+import PillboxEngine
+import SwiftUI
+
+@MainActor
+final class AlertsWindow: ObservableObject {
+    @Published var changes: [HookFileStore.Change] = []
+    @Published var message: String?
+    private var window: NSWindow?
+    private let store: HookFileStore
+    var onChange: () -> Void = {}
+
+    init(root: URL) {
+        let executable = Bundle.main.url(forAuxiliaryExecutable: "pillbox-hook")
+            ?? Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("pillbox-hook")
+        store = HookFileStore(root: root, executable: executable.path)
+    }
+
+    func enabled() -> Bool { (try? store.isEnabled()) ?? false }
+
+    func show() {
+        do {
+            let executable = Bundle.main.url(forAuxiliaryExecutable: "pillbox-hook")
+                ?? Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("pillbox-hook")
+            guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            changes = try store.preview(.install)
+            message = nil
+        } catch { message = "Unable to prepare alerts: \(error.localizedDescription)"; changes = [] }
+        if window == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            window.title = "Agent alerts"
+            window.contentView = NSHostingView(rootView: AlertsView(model: self))
+            window.center()
+            self.window = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func enable() {
+        do {
+            try store.apply(changes)
+            changes = []
+            message = "In Codex, run /hooks once to approve Pillbox's hooks."
+            onChange()
+        } catch { message = "Unable to enable alerts: \(error.localizedDescription)" }
+    }
+
+    func disable() {
+        do { try store.apply(store.preview(.uninstall)); onChange() }
+        catch { message = "Unable to turn off alerts: \(error.localizedDescription)"; showError() }
+    }
+    func close() { window?.orderOut(nil) }
+    private func showError() {
+        let alert = NSAlert()
+        alert.messageText = message ?? "Unable to turn off alerts"
+        alert.runModal()
+    }
+}
+
+private struct AlertsView: View {
+    @ObservedObject var model: AlertsWindow
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Get alerts when agents need you").font(.headline)
+            if let message = model.message { Text(message).textSelection(.enabled) }
+            if !model.changes.isEmpty {
+                Text("Review the changes to your hook files:")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(model.changes, id: \.url) { change in
+                            Text(change.url.path).font(.headline).textSelection(.enabled)
+                            Text(diff(change.before, change.after)).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.border(.separator)
+            }
+            Spacer()
+            HStack {
+                Spacer()
+                Button(model.changes.isEmpty ? "Close" : "Cancel") { model.close() }
+                if !model.changes.isEmpty { Button("Enable") { model.enable() } }
+            }
+        }.padding(20).frame(minWidth: 500, minHeight: 400)
+    }
+
+    private func diff(_ before: String, _ after: String) -> String {
+        let old = before.isEmpty ? [] : before.components(separatedBy: "\n")
+        let new = after.isEmpty ? [] : after.components(separatedBy: "\n")
+        let difference = new.difference(from: old)
+        let removed = Set(difference.removals.compactMap { if case .remove(let offset, _, _) = $0 { offset } else { nil } })
+        let inserted = Set(difference.insertions.compactMap { if case .insert(let offset, _, _) = $0 { offset } else { nil } })
+        var result: [String] = []
+        var oldIndex = 0
+        var newIndex = 0
+        while oldIndex < old.count || newIndex < new.count {
+            if oldIndex < old.count && removed.contains(oldIndex) { result.append("- " + old[oldIndex]); oldIndex += 1 }
+            else if newIndex < new.count && inserted.contains(newIndex) { result.append("+ " + new[newIndex]); newIndex += 1 }
+            else if oldIndex < old.count && newIndex < new.count { result.append("  " + new[newIndex]); oldIndex += 1; newIndex += 1 }
+            else { break }
+        }
+        return result.joined(separator: "\n")
+    }
+}

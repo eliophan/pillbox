@@ -7,6 +7,9 @@ final class SnapshotModel: ObservableObject {
     @Published var snapshot = Snapshot.empty
     /// The event card to show instead of the list, while the engine's expand request is open.
     @Published var card: ExpandRequest?
+    @Published var alertsEnabled = false
+    var onAlerts: () -> Void = {}
+    var onDisableAlerts: () -> Void = {}
     var onSettings: () -> Void = {}
     var onReview: () -> Void = {}
     var onLater: () -> Void = {}
@@ -88,6 +91,12 @@ struct ListPanel: View {
             }
             Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
             HStack {
+                if model.alertsEnabled {
+                    Text("Alerts on").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Button("Turn off alerts") { model.onDisableAlerts() }.buttonStyle(.plain).font(.system(size: 11))
+                } else {
+                    Button("Get alerts when agents need you") { model.onAlerts() }.buttonStyle(.plain).font(.system(size: 11))
+                }
                 Spacer()
                 Button { model.onSettings() } label: {
                     Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(.secondary)
