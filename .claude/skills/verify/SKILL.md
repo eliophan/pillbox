@@ -30,7 +30,7 @@ A locked screen makes `screencapture` return black. In that case use `snapshot` 
 
 - **Pill.** Run `launch`, then `shot-pill [name]`. This captures the right two thirds of the menu bar.
 - **Panel.** Run `launch <fixture> --open-panel`, then `shot-panel [name]`. This captures the top 640pt of the right two thirds of the screen.
-- **Headless render.** `snapshot [fixture]` relaunches with `--snapshot-dir` and lists the PNGs. It works when the screen is locked.
+- **Headless render.** `snapshot [fixture] [app args...]` relaunches with `--snapshot-dir` and lists the PNGs. Use `snapshot Fixtures/home --open-panel` to render the list when the screen is locked.
 - **Runtime event.** `append <path-under-root> '<jsonl line>'` appends a line to a file in the copied root, such as a Codex rollout or a Claude transcript. The engine polls every 2 seconds. Shoot again after about 3 seconds to see the state change.
 
 The pill's status item window belongs to the system, not to the app's process. So the shots use fixed screen regions, not the window bounds. The pill button has the accessibility identifier `pillbox.pill`, and the panel window has `pillbox.panel`.
