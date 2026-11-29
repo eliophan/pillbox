@@ -59,7 +59,7 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
 
     private static func session(from parsed: Parsed, turn: Turn, file: TranscriptFile, now: Date) -> AgentSession {
         let project = URL(fileURLWithPath: parsed.cwd).lastPathComponent
-        return AgentSession(
+        var session = AgentSession(
             id: "claude:" + file.path,
             product: .claude,
             host: .terminal,
@@ -73,6 +73,8 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
             lastFileActivity: min(file.modified, now),
             sourceMarker: parsed.entrypoint, sourceSessionID: URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent, sourceCwd: parsed.cwd
         )
+        session.sourceStartedAt = parsed.startedAt
+        return session
     }
 
     // MARK: Files

@@ -52,7 +52,7 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
 
     private static func session(from parsed: Parsed, turn: Turn, file: RolloutFile, now: Date) -> AgentSession {
         let project = URL(fileURLWithPath: parsed.cwd).lastPathComponent
-        return AgentSession(
+        var session = AgentSession(
             id: "codex:" + file.path,
             product: .codex,
             host: .terminal,
@@ -66,6 +66,8 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
             lastFileActivity: min(file.modified, now),
             sourceMarker: parsed.originator, sourceSessionID: String(URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent.suffix(36)), sourceCwd: parsed.cwd
         )
+        session.sourceStartedAt = parsed.startedAt
+        return session
     }
 
     // MARK: Files

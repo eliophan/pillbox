@@ -78,6 +78,7 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     public var sourceMarker: String?
     public var sourceSessionID: String?
     public var sourceCwd: String?
+    var sourceStartedAt: Date?
 
     public init(
         id: String, product: Product, host: Host, project: String?, title: String?,
