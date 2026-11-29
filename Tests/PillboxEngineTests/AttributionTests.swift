@@ -147,6 +147,13 @@ struct AttributionTests {
     #expect(rows.first { $0.id == "old" }?.terminalPID == 20)
     #expect(rows.first { $0.id == "new" }?.terminalPID == 10)
 }
+@Test func staleSessionDoesNotTakeFreshSessionsProcess() {
+    let h = Harness()
+    h.processes = [RunningProcess(pid: 10, name: "claude", cwd: "/tmp/p", startedAt: h.now.addingTimeInterval(-10))]
+    let rows = Engine(sources: [TimedSessionsSource(now: h.now)], environment: h.environment).refresh().sessions
+    #expect(rows.first { $0.id == "new" }?.terminalPID == 10)
+    #expect(rows.first { $0.id == "old" }?.state == .ended)
+}
 private struct TimedSessionsSource: AgentSource {
     let now: Date
     func sessions(in environment: EngineEnvironment) -> [AgentSession] {
