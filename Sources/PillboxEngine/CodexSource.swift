@@ -86,6 +86,7 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
             sourceMarker: parsed.originator, sourceSessionID: file.sourceID, sourceCwd: parsed.cwd
         )
         session.sourceStartedAt = parsed.startedAt
+        session.turnEventAt = turn.at
         return session
     }
 

@@ -93,6 +93,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             sourceMarker: parsed.entrypoint, sourceSessionID: file.sourceID, sourceCwd: parsed.cwd
         )
         session.sourceStartedAt = parsed.startedAt
+        session.turnEventAt = turn.working ? turn.promptAt : turn.at
         return session
     }
 

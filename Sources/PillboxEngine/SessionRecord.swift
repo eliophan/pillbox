@@ -157,12 +157,11 @@ func reconcile(
     for row in rows {
         let identity = SourceSessionIdentity(row)
         let hook = hooks[identity] ?? hooks.values.first { $0.matches(row) }
-        if let hook, identity.id == "0000bbbb-0000-4000-8000-000000000001" {
-            print("[DEBUG-LANE-L] file=\(row.lastFileActivity?.timeIntervalSince1970 ?? 0) changed=\(row.changed.timeIntervalSince1970) received=\(hook.received.timeIntervalSince1970) now=\(now.timeIntervalSince1970) delta=\(row.changed.timeIntervalSince(hook.received)) host=\(row.host) prompt=\(row.started.timeIntervalSince1970)")
-        }
         if let hook { hooks.removeValue(forKey: hook.identity) }
-        let applied = hook.flatMap {
-            row.state != .ended && !(row.host == .t3 && row.jumpTarget != nil) && row.changed <= $0.received ? $0 : nil
+        // Only a newer turn in the file supersedes a hook; transcripts are written after the hook fires.
+        let applied = hook.flatMap { hook -> HookObservation? in
+            let superseded = row.turnEventAt.map { $0 > hook.received } ?? false
+            return row.state == .ended || row.host == .t3 && row.jumpTarget != nil || superseded ? nil : hook
         }
         let previous = records[row.id] ?? hook.flatMap { records[$0.rowID] }
         observations[row.id] = ReconcileObservation(row, hook: applied, previous: previous, pending: pendingHooks, now: now)

@@ -19,8 +19,12 @@ struct HookTests {
         #expect(after.state == .needsYou(.approval))
     }
 
-    @Test(arguments: [false, true])
-    func claudeApprovalAfterTranscriptWrite(newPrompt: Bool) throws {
+    @Test(arguments: [
+        ("tool_use", SessionState.needsYou(.approval)),
+        ("prompt", .working),
+        ("end_turn", .done),
+    ])
+    func claudeApprovalAfterTranscriptWrite(laterRecord: String, expected: SessionState) throws {
         let h = Harness()
         let transcript = Transcript()
         let url = h.writeTranscript(lines: [transcript.prompt("Run the checks", at: h.now)])
@@ -35,13 +39,13 @@ struct HookTests {
         try #require(engine.refresh().sessions.first { $0.id == before.id }?.state == .needsYou(.approval))
 
         h.advance(2)
-        let line = newPrompt
+        let line = laterRecord == "prompt"
             ? transcript.prompt("Try another approach", at: h.now)
-            : transcript.assistant(stopReason: "tool_use", at: h.now)
+            : transcript.assistant(stopReason: laterRecord, at: h.now)
         h.append([line], to: url)
 
         let after = try #require(engine.refresh().sessions.first { $0.id == before.id })
-        #expect(after.state == (newPrompt ? .working : .needsYou(.approval)))
+        #expect(after.state == expected)
     }
 
     @Test func oversizedApprovalWithUnresolvedPIDKeepsLiveBinding() throws {
