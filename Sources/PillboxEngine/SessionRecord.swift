@@ -35,7 +35,7 @@ struct HookObservation {
     func row(started: Date) -> AgentSession {
         AgentSession(
             id: rowID, product: Product(rawValue: event.source) ?? .other(event.source), host: .terminal,
-            project: URL(fileURLWithPath: event.cwd).lastPathComponent, title: event.title,
+            project: event.cwd.isEmpty ? nil : URL(fileURLWithPath: event.cwd).lastPathComponent, title: event.title,
             state: event.state ?? .working, started: started, changed: received,
             sourceSessionID: event.sessionId, sourceCwd: event.cwd
         )
@@ -208,6 +208,7 @@ private struct ReconcileObservation {
 
     var tracksProcess: Bool {
         guard row.host == .terminal else { return false }
+        if hook?.rowID == row.id, row.sourceCwd == "" { return false }
         if hook?.event.pid != nil || previous?.lastBoundProcess != nil { return true }
         guard row.sourceCwd != nil else { return false }
         return row.lastFileActivity != nil || (hook?.rowID == row.id && Provider(rawValue: row.product.rawValue) != nil)
