@@ -162,10 +162,10 @@ enum Elapsed {
     static func text(from start: Date, to now: Date) -> String {
         let seconds = max(0, Int(now.timeIntervalSince(start)))
         switch seconds {
-        case ..<60: return "\(seconds)s"
-        case ..<3600: return "\(seconds / 60)m"
-        case ..<86_400: return "\(seconds / 3600)h \(seconds % 3600 / 60)m"
-        default: return "\(seconds / 86_400)d"
+        case ..<60: return String(localized: "\(seconds)s", bundle: .module)
+        case ..<3600: return String(localized: "\(seconds / 60)m", bundle: .module)
+        case ..<86_400: return String(localized: "\(seconds / 3600)h \(seconds % 3600 / 60)m", bundle: .module)
+        default: return String(localized: "\(seconds / 86_400)d", bundle: .module)
         }
     }
 }

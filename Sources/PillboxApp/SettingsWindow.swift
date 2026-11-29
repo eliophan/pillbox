@@ -53,7 +53,7 @@ private struct SettingsView: View {
             Toggle(String(localized: "Don't auto-expand", bundle: .module), isOn: $suppressExpansion)
                 .onChange(of: suppressExpansion) { _, value in settings.suppressExpansion = value }
             if let error { Text(error).foregroundStyle(.secondary) }
-            Button("T3 Connection…", action: onT3)
+            Button(String(localized: "T3 Connection…", bundle: .module), action: onT3)
             Button(String(localized: "Quit Pillbox", bundle: .module)) { NSApp.terminate(nil) }
         }
         .padding(20)

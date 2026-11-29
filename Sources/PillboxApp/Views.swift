@@ -92,10 +92,10 @@ struct ListPanel: View {
             Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
             HStack {
                 if model.alertsEnabled {
-                    Text("Alerts on").font(.system(size: 11)).foregroundStyle(.secondary)
-                    Button("Turn off alerts") { model.onDisableAlerts() }.buttonStyle(.plain).font(.system(size: 11))
+                    Text("Alerts on", bundle: .module).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Button(String(localized: "Turn off alerts", bundle: .module)) { model.onDisableAlerts() }.buttonStyle(.plain).font(.system(size: 11))
                 } else {
-                    Button("Get alerts when agents need you") { model.onAlerts() }.buttonStyle(.plain).font(.system(size: 11))
+                    Button(String(localized: "Get alerts when agents need you", bundle: .module)) { model.onAlerts() }.buttonStyle(.plain).font(.system(size: 11))
                 }
                 Spacer()
                 Button { model.onSettings() } label: {

@@ -7,7 +7,7 @@ final class T3SettingsWindow {
     private let window: NSWindow
     init(connection: T3Connection) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 220), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "T3 Connection"
+        window.title = String(localized: "T3 Connection", bundle: .module)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: T3SettingsView(connection: connection))
         window.center()
@@ -30,21 +30,21 @@ private struct T3SettingsView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("Connection", selection: $paired) {
-                Text("SQLite (default)").tag(false)
-                Text("Paired connection").tag(true)
+            Picker(String(localized: "Connection", bundle: .module), selection: $paired) {
+                Text("SQLite (default)", bundle: .module).tag(false)
+                Text("Paired connection", bundle: .module).tag(true)
             }
             .onChange(of: paired) { _, value in connection.setUsesPairing(value) }
-            Text("Create a one-time pairing code in T3 Code.").font(.callout).foregroundStyle(.secondary)
+            Text("Create a one-time pairing code in T3 Code.", bundle: .module).font(.callout).foregroundStyle(.secondary)
             HStack {
-                SecureField("Pairing code", text: $code).accessibilityIdentifier("pillbox.t3.code")
-                Button("Pair with T3") {
+                SecureField(String(localized: "Pairing code", bundle: .module), text: $code).accessibilityIdentifier("pillbox.t3.code")
+                Button(String(localized: "Pair with T3", bundle: .module)) {
                     busy = true; message = ""
                     Task {
                         do {
                             try await connection.pair(code: code)
-                            code = ""; paired = true; message = "Paired. Connecting…"
-                        } catch { message = "Could not pair. Check the code and local T3 server." }
+                            code = ""; paired = true; message = String(localized: "Paired. Connecting…", bundle: .module)
+                        } catch { message = String(localized: "Could not pair. Check the code and local T3 server.", bundle: .module) }
                         busy = false
                     }
                 }.disabled(code.isEmpty || busy)
