@@ -81,3 +81,27 @@ private final class expectationBox: @unchecked Sendable {
     var event: HookEvent? { lock.withLock { value } }
     func set(_ event: HookEvent) { lock.withLock { value = event }; semaphore.signal() }
 }
+
+private final class SlowSource: AgentSource, @unchecked Sendable {
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    func sessions(in environment: EngineEnvironment) -> [AgentSession] {
+        entered.signal()
+        release.wait()
+        return []
+    }
+}
+
+@Test func hookIngestionDoesNotWaitForSourceIO() throws {
+    let source = SlowSource()
+    let h = Harness()
+    let engine = Engine(sources: [source], environment: h.environment)
+    let event = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"PermissionRequest"}"#.utf8), source: "claude"))
+    let finished = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async { _ = engine.refresh() }
+    #expect(source.entered.wait(timeout: .now() + 2) == .success)
+    DispatchQueue.global().async { engine.ingest(event); finished.signal() }
+    let result = finished.wait(timeout: .now() + 0.3)
+    source.release.signal()
+    #expect(result == .success)
+}

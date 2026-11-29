@@ -96,6 +96,7 @@ public final class Engine: @unchecked Sendable {
     private let sources: [any AgentSource]
     private let environment: EngineEnvironment
     private let lock = NSLock()
+    private let refreshLock = NSLock()
     private var policy = PresentationPolicy()
     private var endedAt: [String: Date] = [:]
     private var acknowledged: [String: Date] = [:]
@@ -108,8 +109,8 @@ public final class Engine: @unchecked Sendable {
     }
 
     public func refresh() -> Snapshot {
-        lock.lock()
-        defer { lock.unlock() }
+        refreshLock.lock()
+        defer { refreshLock.unlock() }
         let now = environment.now()
         var pairing: [Product] = []
         let processes = environment.processes()
@@ -119,6 +120,9 @@ public final class Engine: @unchecked Sendable {
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
+        let suppressed = environment.suppressExpansion()
+        lock.lock()
+        defer { lock.unlock() }
         var sessions = Self.attribute(raw, processes: processes, now: now)
         for (key, (event, received)) in hooks {
             guard let state = event.state else { continue }
@@ -172,7 +176,7 @@ public final class Engine: @unchecked Sendable {
             }
             .sorted(by: Self.order)
         currentDone = Dictionary(visible.filter { $0.state == .done }.map { ($0.id, $0.changed) }, uniquingKeysWith: { _, last in last })
-        let presentation = policy.update(sessions: visible, now: now, suppressExpansion: environment.suppressExpansion())
+        let presentation = policy.update(sessions: visible, now: now, suppressExpansion: suppressed)
         return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
     }
 
