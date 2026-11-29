@@ -37,7 +37,7 @@ public struct HookEvent: Codable, Sendable {
             }
         case "Stop": event = "done"
         case "SessionEnd" where source == "claude": event = "ended"
-        case "UserPromptSubmit": event = "working"
+        case "UserPromptSubmit", "SessionStart": event = "working"
         default: return nil
         }
         return HookEvent(version: 1, event: event, sessionId: id, cwd: cwd, source: source, title: obj["title"] as? String)

@@ -13,6 +13,8 @@ struct HookTests {
         ("claude", "Notification", "agent_needs_input", .needsYou(.input)),
         ("claude", "Stop", "", .done), ("claude", "SessionEnd", "", .ended),
         ("claude", "UserPromptSubmit", "", .working),
+        ("claude", "SessionStart", "", .working),
+        ("codex", "SessionStart", "", .working),
         ("codex", "PermissionRequest", "", .needsYou(.approval)),
         ("codex", "Stop", "", .done), ("codex", "UserPromptSubmit", "", .working),
     ])
@@ -30,6 +32,19 @@ struct HookTests {
         let session = try #require(engine.refresh().sessions.first)
         #expect(session.product.displayName == "gemini")
         #expect(session.product == .other("gemini"))
+    }
+
+    @Test func sessionStartCreatesAndRefreshesWorkingSession() throws {
+        let h = Harness()
+        let engine = Engine(sources: [], environment: h.environment)
+        let start = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"SessionStart"}"#.utf8), source: "claude"))
+        engine.ingest(start)
+        #expect(engine.refresh().sessions.first?.state == .working)
+        let approval = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"PermissionRequest"}"#.utf8), source: "claude"))
+        engine.ingest(approval)
+        #expect(engine.refresh().sessions.first?.state == .needsYou(.approval))
+        engine.ingest(start)
+        #expect(engine.refresh().sessions.first?.state == .working)
     }
 
     @Test func mergesMatchingSession() throws {
