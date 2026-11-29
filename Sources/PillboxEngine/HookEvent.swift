@@ -67,30 +67,17 @@ public enum HookSocket {
     public static func send(_ event: HookEvent, path: String = path) {
         let encoder = JSONEncoder()
         let limit = 1800
-        func encode(cwd: String, title: String?, pid: Int32?) -> Data? {
-            try? encoder.encode(HookEvent(version: event.version, event: event.event, sessionId: event.sessionId,
-                cwd: cwd, source: event.source, title: title, pid: pid))
+        func encode(cwd: String, title: String?) -> Data? {
+            let frame = HookEvent(version: event.version, event: event.event, sessionId: event.sessionId,
+                cwd: cwd, source: event.source, title: title, pid: event.pid)
+            guard let data = try? encoder.encode(frame), data.count <= limit else { return nil }
+            return data
         }
 
-        func fittedData() -> Data? {
-            if let full = encode(cwd: event.cwd, title: event.title, pid: event.pid), full.count <= limit {
-                return full
-            }
-            if let untitled = encode(cwd: event.cwd, title: nil, pid: event.pid), untitled.count <= limit {
-                var title = event.title ?? ""
-                while !title.isEmpty {
-                    title.removeLast()
-                    guard !title.isEmpty else { break }
-                    if let data = encode(cwd: event.cwd, title: title, pid: event.pid), data.count <= limit {
-                        return data
-                    }
-                }
-                return untitled
-            }
-            return encode(cwd: "", title: nil, pid: nil)
-        }
-
-        guard var addr = address(path), let data = fittedData(), data.count <= limit else { return }
+        guard var addr = address(path),
+              let data = encode(cwd: event.cwd, title: event.title)
+                ?? encode(cwd: event.cwd, title: nil)
+                ?? encode(cwd: "", title: nil) else { return }
         let fd = socket(AF_UNIX, SOCK_DGRAM, 0)
         guard fd >= 0 else { return }
         defer { close(fd) }
