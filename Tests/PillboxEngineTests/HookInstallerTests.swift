@@ -28,4 +28,33 @@ final class HookInstallerTests: XCTestCase {
         let result = try HookInstaller.transform("", source: .codex, action: .install, executable: "/tmp/pillbox-hook")
         XCTAssertTrue(result.contains("PermissionRequest"))
     }
+    func testFormattedRoundTripsAndPreservesEmptyContainers() throws {
+        let originals = [
+            "{\n  \"other\": true\n}\n",
+            "{\n  \"hooks\": {}\n}\n",
+            "{\n  \"hooks\": {\n    \"Stop\": []\n  }\n}\n",
+            "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"matcher\": \"*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"supermemory save\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        ]
+        for source in [HookInstaller.Source.claude, .codex] {
+            for original in originals {
+                let installed = try HookInstaller.transform(original, source: source, action: .install, executable: "/tmp/pillbox-hook")
+                XCTAssertEqual(try HookInstaller.transform(installed, source: source, action: .install, executable: "/tmp/pillbox-hook"), installed)
+                XCTAssertEqual(try HookInstaller.transform(installed, source: source, action: .uninstall, executable: "/tmp/pillbox-hook"), original)
+            }
+        }
+    }
+
+    func testEventsAndMalformedInputs() throws {
+        for (source, expected) in [(HookInstaller.Source.claude, ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd"]), (.codex, ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"])] {
+            let result = try HookInstaller.transform("", source: source, action: .install, executable: "/tmp/pillbox-hook")
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
+            let hooks = try XCTUnwrap(root["hooks"] as? [String: Any])
+            XCTAssertEqual(Set(hooks.keys), Set(expected))
+            for event in expected { XCTAssertEqual((hooks[event] as? [Any])?.count, 1) }
+        }
+        for input in ["{broken", "{\"hooks\":[]}", "{\"hooks\":{\"Stop\":null}}", "{\"a\":1,}", "{\"x\":1,\"x\":2}"] {
+            XCTAssertThrowsError(try HookInstaller.transform(input, source: .codex, action: .install, executable: "/tmp/pillbox-hook"))
+        }
+    }
+
 }
