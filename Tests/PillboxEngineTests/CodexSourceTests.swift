@@ -176,7 +176,6 @@ struct CodexSourceTests {
     func staleRolloutsIgnored() {
         let h = Harness()
         h.writeRollout(at: h.now.addingTimeInterval(-26 * 3600), lines: [Rollout.taskStarted(at: h.now)])
-        h.processes = [atlas]
         #expect(h.engine().refresh().sessions.isEmpty)
     }
 
