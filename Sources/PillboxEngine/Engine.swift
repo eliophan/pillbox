@@ -137,7 +137,8 @@ public final class Engine: @unchecked Sendable {
                 }
                 sessions[index].state = state
                 sessions[index].changed = received
-            } else if let product = Product(rawValue: event.source) {
+            } else {
+                let product = Product(rawValue: event.source) ?? .other(event.source)
                 let row = AgentSession(
                     id: event.source + ":hook:" + event.sessionId, product: product, host: .terminal,
                     project: URL(fileURLWithPath: event.cwd).lastPathComponent,
@@ -183,7 +184,7 @@ public final class Engine: @unchecked Sendable {
     }
 
     public func ingest(_ event: HookEvent) {
-        guard event.version == 1, event.state != nil, ["claude", "codex"].contains(event.source), !event.sessionId.isEmpty else { return }
+        guard event.version == 1, event.state != nil, !event.source.isEmpty, !event.sessionId.isEmpty else { return }
         lock.withLock { hooks[event.source + ":" + event.sessionId] = (event, environment.now()) }
 
     }
@@ -308,7 +309,7 @@ public final class Engine: @unchecked Sendable {
     static func workingPill(for sessions: [AgentSession]) -> PillState {
         let working = sessions.filter { $0.state == .working }
         guard !working.isEmpty else { return .idle }
-        let products = Product.allCases.filter { p in working.contains { $0.product == p } }
+        let products = Product.ordered(working.map(\.product))
         return .working(count: working.count, products: products)
     }
 }

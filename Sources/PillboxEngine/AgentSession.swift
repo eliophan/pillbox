@@ -1,14 +1,37 @@
 import Foundation
 
 /// Which product a session belongs to. Declaration order is the panel's group order.
-public enum Product: String, CaseIterable, Sendable, Hashable {
-    case claude, t3, codex
+public enum Product: Sendable, Hashable {
+    case claude, t3, codex, other(String)
+
+    public static let allCases: [Product] = [.claude, .t3, .codex]
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "claude": self = .claude
+        case "t3": self = .t3
+        case "codex": self = .codex
+        default: return nil
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .claude: "claude"
+        case .t3: "t3"
+        case .codex: "codex"
+        case .other(let name): name
+        }
+    }
+    public static func ordered(_ products: [Product]) -> [Product] {
+        let unique = Set(products)
+        return allCases.filter { unique.contains($0) } + unique.filter { if case .other = $0 { true } else { false } }.sorted { $0.rawValue < $1.rawValue }
+    }
 
     public var displayName: String {
         switch self {
         case .claude: "Claude"
         case .t3: "T3 Code"
         case .codex: "Codex"
+        case .other(let name): name
         }
     }
 
@@ -17,6 +40,7 @@ public enum Product: String, CaseIterable, Sendable, Hashable {
         case .claude: "com.anthropic.claudefordesktop"
         case .t3: "com.t3tools.t3code"
         case .codex: "com.openai.codex"
+        case .other: ""
         }
     }
 }

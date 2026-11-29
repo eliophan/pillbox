@@ -22,6 +22,16 @@ struct HookTests {
         #expect(event.state == expected)
     }
 
+    @Test func unknownSourceCreatesGenericSession() throws {
+        let h = Harness()
+        let engine = Engine(sources: [], environment: h.environment)
+        let event = HookEvent(version: 1, event: "working", sessionId: "xyz", cwd: "/tmp", source: "gemini", title: nil)
+        engine.ingest(event)
+        let session = try #require(engine.refresh().sessions.first)
+        #expect(session.product.displayName == "gemini")
+        #expect(session.product == .other("gemini"))
+    }
+
     @Test func mergesMatchingSession() throws {
         let h = Harness()
         let source = LiveSource()
