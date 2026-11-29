@@ -1,0 +1,173 @@
+import Foundation
+
+/// T3 Code source: reads `<dataRoot>/.t3/userdata/statev2.sqlite` strictly read-only.
+public final class T3Source: AgentSource, @unchecked Sendable {
+    /// Threads untouched for longer than this are not read.
+    static let lookback: TimeInterval = 24 * 3600
+
+    /// What `sessions(in:)` needs from T3's schema. Anything else in a table is ignored.
+    static let requiredColumns: [String: [String]] = [
+        "orchestration_v2_projection_threads": [
+            "thread_id", "project_id", "title", "default_provider", "updated_at", "archived_at", "deleted_at", "payload_json",
+        ],
+        "orchestration_v2_projection_runs": ["run_id", "thread_id", "ordinal", "status", "requested_at", "completed_at", "payload_json"],
+        "orchestration_v2_projection_runtime_requests": ["thread_id", "kind", "status"],
+        "projection_projects": ["project_id", "title"],
+    ]
+
+    private let lock = NSLock()
+    private var lastHealth = SourceHealth.ok
+
+    public init() {}
+
+    public func health() -> SourceHealth {
+        lock.withLock { lastHealth }
+    }
+
+    public func sessions(in environment: EngineEnvironment) -> [AgentSession] {
+        let (sessions, health) = read(environment)
+        lock.withLock { lastHealth = health }
+        return sessions
+    }
+
+    /// Not installed (no database or environment id) is silent. A database whose schema is not the
+    /// one these queries were written for, or whose query fails, is `pairingRequired`.
+    private func read(_ environment: EngineEnvironment) -> ([AgentSession], SourceHealth) {
+        let userdata = environment.dataRoot.appendingPathComponent(".t3/userdata", isDirectory: true)
+        guard let db = try? SQLiteReader(path: userdata.appendingPathComponent("statev2.sqlite").path),
+              let environmentID = try? String(contentsOf: userdata.appendingPathComponent("environment-id"), encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !environmentID.isEmpty
+        else { return ([], .ok) }
+        guard Self.isCompatible(db) else { return ([], .pairingRequired(.t3)) }
+        let now = environment.now()
+        let cutoff = Self.iso(now.addingTimeInterval(-Self.lookback))
+        guard let rows = try? db.rows(Self.threadQuery, [.text(cutoff)]) else { return ([], .pairingRequired(.t3)) }
+        return (rows.compactMap { Self.session($0, environmentID: environmentID, now: now) }, .ok)
+    }
+
+    private static func isCompatible(_ db: SQLiteReader) -> Bool {
+        requiredColumns.allSatisfy { table, columns in
+            guard let info = try? db.rows("PRAGMA table_info(\(table))") else { return false }
+            let present = Set(info.compactMap { $0[1].text })
+            return columns.allSatisfy(present.contains)
+        }
+    }
+
+    /// One bounded range scan on `updated_at` (partial index), then indexed per-thread lookups.
+    /// Exclusions match t3code-bar's sidebar list; run and request subqueries use the same ordering.
+    private static let threadQuery = """
+        SELECT t.thread_id, t.title, COALESCE(p.title, 'No Project'), t.default_provider, t.updated_at,
+            (SELECT r.status FROM orchestration_v2_projection_runs r
+             WHERE r.thread_id = t.thread_id AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+               AND COALESCE(json_extract(r.payload_json, '$.silent'), 0) != 1
+             ORDER BY r.ordinal DESC LIMIT 1),
+            (SELECT COALESCE(json_extract(r.payload_json, '$.workStartedAt'), json_extract(r.payload_json, '$.startedAt'), r.requested_at)
+             FROM orchestration_v2_projection_runs r
+             WHERE r.thread_id = t.thread_id AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+               AND COALESCE(json_extract(r.payload_json, '$.silent'), 0) != 1
+             ORDER BY r.ordinal DESC LIMIT 1),
+            (SELECT r.status FROM orchestration_v2_projection_runs r
+             WHERE r.thread_id = t.thread_id AND r.status != 'queued'
+               AND NOT (r.status = 'cancelled' AND json_extract(r.payload_json, '$.startedAt') IS NULL)
+               AND COALESCE(json_extract(r.payload_json, '$.silent'), 0) != 1
+             ORDER BY r.completed_at IS NULL DESC, r.completed_at DESC, r.ordinal DESC LIMIT 1),
+            (SELECT COALESCE(json_extract(r.payload_json, '$.startedAt'), r.requested_at)
+             FROM orchestration_v2_projection_runs r
+             WHERE r.thread_id = t.thread_id AND r.status != 'queued'
+               AND NOT (r.status = 'cancelled' AND json_extract(r.payload_json, '$.startedAt') IS NULL)
+               AND COALESCE(json_extract(r.payload_json, '$.silent'), 0) != 1
+             ORDER BY r.completed_at IS NULL DESC, r.completed_at DESC, r.ordinal DESC LIMIT 1),
+            (SELECT r.completed_at FROM orchestration_v2_projection_runs r
+             WHERE r.thread_id = t.thread_id AND r.status != 'queued'
+               AND NOT (r.status = 'cancelled' AND json_extract(r.payload_json, '$.startedAt') IS NULL)
+               AND COALESCE(json_extract(r.payload_json, '$.silent'), 0) != 1
+             ORDER BY r.completed_at IS NULL DESC, r.completed_at DESC, r.ordinal DESC LIMIT 1),
+            (SELECT COUNT(*) FROM orchestration_v2_projection_runtime_requests q
+             WHERE q.thread_id = t.thread_id AND q.status = 'pending' AND q.kind = 'user_input'),
+            (SELECT COUNT(*) FROM orchestration_v2_projection_runtime_requests q
+             WHERE q.thread_id = t.thread_id AND q.status = 'pending' AND q.kind != 'user_input'),
+            json_extract(t.payload_json, '$.snoozedUntil'),
+            json_extract(t.payload_json, '$.snoozedAt'),
+            json_extract(t.payload_json, '$.lastVisitedAt')
+        FROM orchestration_v2_projection_threads t
+        LEFT JOIN projection_projects p ON p.project_id = t.project_id
+        WHERE t.updated_at >= ?1 AND t.deleted_at IS NULL AND t.archived_at IS NULL
+          AND t.thread_id NOT LIKE 'thread:%'
+          AND json_extract(t.payload_json, '$.settledAt') IS NULL
+          AND COALESCE(json_extract(t.payload_json, '$.settledOverride'), '') != 'settled'
+          AND json_extract(t.payload_json, '$.delegatedFrom') IS NULL
+          AND COALESCE(json_extract(t.payload_json, '$.lineage.sideChat'), 0) != 1
+          AND COALESCE(json_extract(t.payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'
+        """
+
+    private static func session(_ row: SQLiteReader.Row, environmentID: String, now: Date) -> AgentSession? {
+        guard let id = row[0].text, let title = row[1].text, let project = row[2].text,
+              let updated = row[4].text.flatMap(parseDate)
+        else { return nil }
+        let activeStatus = row[5].text
+        let activeStarted = row[6].text.flatMap(parseDate)
+        let latestStatus = row[7].text
+        let latestStarted = row[8].text.flatMap(parseDate)
+        let latestCompleted = row[9].text.flatMap(parseDate)
+        let pendingInput = row[10].integer ?? 0
+        let pendingApproval = row[11].integer ?? 0
+        let snoozedUntil = row[12].text.flatMap(parseDate)
+        let snoozedAt = row[13].text.flatMap(parseDate)
+        let lastVisited = row[14].text.flatMap(parseDate)
+
+        var completedWhileSnoozed = false
+        if latestStatus == "completed", let snoozedAt, let latestCompleted { completedWhileSnoozed = latestCompleted > snoozedAt }
+        let raised = pendingApproval > 0 || pendingInput > 0 || completedWhileSnoozed
+        if let snoozedUntil, snoozedUntil > now, !raised { return nil }
+
+        let state: SessionState
+        if pendingApproval > 0 {
+            state = .needsYou(.approval)
+        } else if pendingInput > 0 {
+            state = .needsYou(.input)
+        } else if activeStatus != nil {
+            state = .working
+        } else if latestStatus == "completed", let completed = latestCompleted,
+                  lastVisited.map({ completed > $0 }) ?? true {
+            state = .done
+        } else {
+            return nil
+        }
+        let started = activeStarted ?? latestStarted ?? updated
+        let changed = state == .done ? (latestCompleted ?? updated) : updated
+        return AgentSession(
+            id: "t3:" + id, product: .t3, host: .t3, project: project, title: title,
+            state: state, started: min(started, now), changed: min(changed, now),
+            provider: provider(row[3].text), jumpTarget: deepLink(environmentID: environmentID, threadID: id)
+        )
+    }
+
+    private static func provider(_ raw: String?) -> Provider? {
+        guard let raw else { return nil }
+        if raw == "claudeAgent" { return .claude }
+        if raw == "codex" || raw.hasPrefix("codex_") { return .codex }
+        return nil
+    }
+
+    /// `t3code://threads/{environmentId}/{threadId}`, percent-encoded like t3code-bar.
+    static func deepLink(environmentID: String, threadID: String) -> URL? {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard let env = environmentID.addingPercentEncoding(withAllowedCharacters: allowed),
+              let thread = threadID.addingPercentEncoding(withAllowedCharacters: allowed)
+        else { return nil }
+        return URL(string: "t3code://threads/\(env)/\(thread)")
+    }
+
+    private static func iso(_ date: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: date)
+    }
+
+    private static func parseDate(_ string: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: string)
+    }
+}

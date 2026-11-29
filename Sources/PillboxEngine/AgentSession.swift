@@ -31,6 +31,11 @@ public enum NeedKind: Sendable, Hashable {
     case approval, input
 }
 
+/// The model provider behind a T3 Code thread.
+public enum Provider: String, Sendable, Hashable {
+    case claude, codex
+}
+
 public enum SessionState: Sendable, Hashable {
     case working
     case needsYou(NeedKind)
@@ -49,11 +54,18 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     public var started: Date
     /// Last file activity or state change.
     public var changed: Date
+    /// The provider badge shown on T3 Code rows. Nil for other products and unknown providers.
+    public var provider: Provider?
+    /// Where a click on the row goes, when the product has a deep link.
+    public var jumpTarget: URL?
 
     public init(
         id: String, product: Product, host: Host, project: String, title: String,
-        state: SessionState, started: Date, changed: Date
+        state: SessionState, started: Date, changed: Date,
+        provider: Provider? = nil, jumpTarget: URL? = nil
     ) {
+        self.provider = provider
+        self.jumpTarget = jumpTarget
         self.id = id
         self.product = product
         self.host = host

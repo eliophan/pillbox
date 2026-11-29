@@ -35,6 +35,19 @@ public struct EngineEnvironment: Sendable {
 /// They may report `.ended`; the engine applies the hide rule.
 public protocol AgentSource: Sendable {
     func sessions(in environment: EngineEnvironment) -> [AgentSession]
+    /// Whether the last `sessions(in:)` call could read the source. Sources that cannot go wrong return `.ok`.
+    func health() -> SourceHealth
+}
+
+public enum SourceHealth: Sendable, Hashable {
+    case ok
+    /// The source's data format is not one this build understands, so it reports nothing rather than guess.
+    /// The panel shows a pairing row for the product.
+    case pairingRequired(Product)
+}
+
+extension AgentSource {
+    public func health() -> SourceHealth { .ok }
 }
 
 /// What the pill shows.
@@ -50,6 +63,8 @@ public struct Snapshot: Sendable, Hashable {
     public var sessions: [AgentSession]
     public var pill: PillState
     public var generatedAt: Date
+    /// Products whose source could not be read safely and wait for pairing.
+    public var pairingRequired: [Product] = []
 
     public static let empty = Snapshot(sessions: [], pill: .idle, generatedAt: .distantPast)
 }
@@ -78,13 +93,18 @@ public final class Engine: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let now = environment.now()
+        var pairing: [Product] = []
         let visible = sources
-            .flatMap { $0.sessions(in: environment) }
+            .flatMap { source in
+                let sessions = source.sessions(in: environment)
+                if case .pairingRequired(let product) = source.health() { pairing.append(product) }
+                return sessions
+            }
             .filter { session in
                 session.state != .ended || now.timeIntervalSince(session.changed) < Self.hideEndedAfter
             }
             .sorted(by: Self.order)
-        return Snapshot(sessions: visible, pill: Self.pill(for: visible), generatedAt: now)
+        return Snapshot(sessions: visible, pill: Self.pill(for: visible), generatedAt: now, pairingRequired: pairing)
     }
 
     /// Needs-you first, then working, done, ended; newest activity first within each.
