@@ -7,7 +7,7 @@ protocol T3Socket: Sendable {
 }
 struct T3URLSocket: T3Socket {
     let task: URLSessionWebSocketTask
-    init(url: URL) { task = URLSession.shared.webSocketTask(with: url); task.resume() }
+    init(url: URL) { task = T3LocalSession.shared.webSocketTask(with: url); task.resume() }
     func send(_ value: String) async throws { try await task.send(.string(value)) }
     func receive() async throws -> String {
         switch try await task.receive() {
@@ -28,6 +28,12 @@ enum T3Stream {
         try await socket.send(String(decoding: data, as: UTF8.self))
         while !Task.isCancelled {
             let frame = try await socket.receive()
+            if let data = frame.data(using: .utf8),
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               object["_tag"] as? String == "Exit", object["requestId"] as? Int == 0 {
+                await socket.close()
+                return
+            }
             try shell.apply(frame)
             onUpdate(shell)
         }

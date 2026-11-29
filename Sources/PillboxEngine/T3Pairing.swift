@@ -3,9 +3,18 @@ import Foundation
 protocol T3HTTPTransport: Sendable {
     func data(for request: URLRequest) async throws -> (Data, URLResponse)
 }
+final class T3NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+enum T3LocalSession {
+    static let shared = URLSession(configuration: .ephemeral, delegate: T3NoRedirectDelegate(), delegateQueue: nil)
+}
 struct T3URLSessionHTTP: T3HTTPTransport {
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await URLSession.shared.data(for: request)
+        try await T3LocalSession.shared.data(for: request)
     }
 }
 struct T3Grant: Codable, Sendable {

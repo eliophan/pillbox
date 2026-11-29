@@ -39,3 +39,16 @@ private final class MemoryCredentials: CredentialStore, @unchecked Sendable {
     try store.saveGrant(grant)
     #expect(try store.loadGrant()?.token == "secret")
 }
+
+@Test func redirectDelegateRejects307() async throws {
+    let url = try #require(URL(string: "http://127.0.0.1:1234/oauth/token"))
+    let target = try #require(URL(string: "http://127.0.0.1:5678/steal"))
+    let response = try #require(HTTPURLResponse(url: url, statusCode: 307, httpVersion: nil, headerFields: ["Location": target.absoluteString]))
+    let session = URLSession(configuration: .ephemeral)
+    let task = session.dataTask(with: url)
+    let redirected: URLRequest? = await withCheckedContinuation { continuation in
+        T3NoRedirectDelegate().urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: URLRequest(url: target)) { continuation.resume(returning: $0) }
+    }
+    #expect(redirected == nil)
+    session.invalidateAndCancel()
+}
