@@ -247,7 +247,7 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
     }
 }
 
-private final class DateParser {
+final class DateParser {
     private let formatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

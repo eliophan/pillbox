@@ -4,7 +4,7 @@ import Foundation
 /// The live process scan used by the app. Tests inject a fake list instead.
 public enum SystemProcesses {
     /// Processes owned by the current user whose executable name is in `names`.
-    public static func list(named names: Set<String> = ["codex"]) -> [RunningProcess] {
+    public static func list(named names: Set<String> = ["codex", "claude"]) -> [RunningProcess] {
         let count = proc_listallpids(nil, 0)
         guard count > 0 else { return [] }
         var pids = [pid_t](repeating: 0, count: Int(count) + 64)

@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        engine = Engine(sources: [CodexSource()], environment: Self.environment())
+        engine = Engine(sources: [ClaudeSource(), CodexSource()], environment: Self.environment())
         presenter = StatusItemPresenter()
 
         refresh()

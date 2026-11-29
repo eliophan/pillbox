@@ -10,6 +10,11 @@
       "pid": 102,
       "name": "codex",
       "cwd": "/Users/dev/ledger"
+    },
+    {
+      "pid": 103,
+      "name": "claude",
+      "cwd": "/Users/dev/harbor"
     }
   ]
 }
