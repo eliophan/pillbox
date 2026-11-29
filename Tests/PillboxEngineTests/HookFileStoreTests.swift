@@ -40,7 +40,7 @@ final class HookFileStoreTests: XCTestCase {
         let contents = try String(contentsOf: file, encoding: .utf8)
         try (contents + "\n").write(to: file, atomically: true, encoding: .utf8)
         try store.apply(store.preview(.uninstall))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "\n")
     }
     func testMissingFilesInstallAndUninstall() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

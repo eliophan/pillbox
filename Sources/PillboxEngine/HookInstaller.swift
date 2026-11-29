@@ -106,7 +106,9 @@ public enum HookInstaller {
         for (range, replacement) in edits.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) { output.replaceSubrange(range, with: replacement.utf8) }
         let result = String(decoding: output, as: UTF8.self)
         if action == .uninstall && ((try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? [String: Any])?.isEmpty == true {
-            if let originalWhitespace { return originalWhitespace }
+            if let originalWhitespace, let open = result.firstIndex(of: "{"), let close = result.lastIndex(of: "}") {
+                return originalWhitespace + result[..<open] + result[result.index(after: open)..<close] + result[result.index(after: close)...]
+            }
             if createdFile { return "" }
         }
         return result
