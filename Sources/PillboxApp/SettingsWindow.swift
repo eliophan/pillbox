@@ -7,6 +7,7 @@ import SwiftUI
 final class SettingsWindow {
     private let settings = PillboxEngine.Settings(register: { try SMAppService.mainApp.register() }, unregister: { try SMAppService.mainApp.unregister() })
     private var window: NSWindow?
+    var onT3: () -> Void = {}
 
     func registerOnFirstRun() {
         try? settings.registerOnFirstRun()
@@ -16,7 +17,7 @@ final class SettingsWindow {
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = String(localized: "Settings", bundle: .module)
-            window.contentView = NSHostingView(rootView: SettingsView(settings: settings))
+            window.contentView = NSHostingView(rootView: SettingsView(settings: settings, onT3: onT3))
             window.center()
             window.isReleasedWhenClosed = false
             self.window = window
@@ -28,12 +29,14 @@ final class SettingsWindow {
 
 private struct SettingsView: View {
     let settings: PillboxEngine.Settings
+    let onT3: () -> Void
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var suppressExpansion: Bool
     @State private var error: String?
 
-    init(settings: PillboxEngine.Settings) {
+    init(settings: PillboxEngine.Settings, onT3: @escaping () -> Void) {
         self.settings = settings
+        self.onT3 = onT3
         _suppressExpansion = State(initialValue: settings.suppressExpansion)
     }
 
@@ -50,6 +53,7 @@ private struct SettingsView: View {
             Toggle(String(localized: "Don't auto-expand", bundle: .module), isOn: $suppressExpansion)
                 .onChange(of: suppressExpansion) { _, value in settings.suppressExpansion = value }
             if let error { Text(error).foregroundStyle(.secondary) }
+            Button("T3 Connection…", action: onT3)
             Button(String(localized: "Quit Pillbox", bundle: .module)) { NSApp.terminate(nil) }
         }
         .padding(20)

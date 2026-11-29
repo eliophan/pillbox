@@ -39,7 +39,7 @@ Verification hooks: the pill button has accessibility identifier `pillbox.pill`,
 
 ## Privacy
 
-Pillbox reads agent state from `~/.claude`, `~/.codex`, and `~/.t3` on your Mac. Nothing leaves your machine. The only network request is the update check.
+Pillbox reads agent state from `~/.claude`, `~/.codex`, and `~/.t3` on your Mac. Optional T3 pairing connects to the local T3 server using a read-only grant stored in Keychain. The app also checks for updates.
 
 ## License
 

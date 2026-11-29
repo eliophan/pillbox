@@ -33,6 +33,9 @@ final class StatusItemPresenter: Presenter {
     private var dismissedUntil = Date.distantPast
     /// Tells the engine the user pinned the panel open (true) or closed it (false).
     var onPin: (Bool) -> Void = { _ in }
+    var onPair: () -> Void = {} {
+        didSet { model.onPair = onPair }
+    }
     var onSettings: () -> Void = {}
 
     var onSelect: (AgentSession) -> Void = { _ in }

@@ -72,7 +72,7 @@ The visual design was settled by prototype. The reference build is on branch `pr
 - Swift and SwiftUI, macOS 15+.
 - Rendering goes through a `Presenter` interface so a `LiveActivityPresenter` (ActivityKit, macOS 27.3+) can be added later without changing the core.
 - Launch at login enabled on first run via `SMAppService`, can be turned off.
-- No telemetry. The only network access is Sparkle update checks. Data read from `~/.claude`, `~/.codex`, and `~/.t3` stays on the machine.
+- No telemetry. Network access is limited to Sparkle update checks and the optional local T3 pairing connection. Data read from `~/.claude`, `~/.codex`, and `~/.t3` stays on the machine.
 
 ## Distribution
 
