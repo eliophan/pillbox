@@ -35,7 +35,7 @@ Verification hooks: the pill button has accessibility identifier `pillbox.pill`,
 - `Sources/PillboxEngine`: UI-free core. `AgentSource`, `AgentSession`, `Engine`, `Presenter`, `CodexSource`, `T3Source` (read-only SQLite).
 - `Sources/PillboxApp`: the menu bar app. `StatusItemPresenter` is the AppKit `Presenter`.
 - `Tests/PillboxEngineTests`: `Harness` builds a fake data root, process list, and clock from real-shaped rollout lines.
-- A future `pillbox-hook` executable gets its own target beside `PillboxApp`.
+- `Sources/PillboxHook`: hook adapter; see [the hook protocol](docs/hook-protocol.md).
 
 ## Privacy
 

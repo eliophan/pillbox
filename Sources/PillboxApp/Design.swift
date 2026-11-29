@@ -20,10 +20,10 @@ enum Status {
 
     var label: String {
         switch self {
-        case .working: "Working"
-        case .approval: "Approval"
-        case .input: "Input"
-        case .done: "Done"
+        case .working: String(localized: "Working", bundle: .module)
+        case .approval: String(localized: "Approval", bundle: .module)
+        case .input: String(localized: "Input", bundle: .module)
+        case .done: String(localized: "Done", bundle: .module)
         }
     }
 

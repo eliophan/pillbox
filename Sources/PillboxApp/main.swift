@@ -16,13 +16,16 @@ enum LaunchConfig {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var presenter: StatusItemPresenter!
+    private let settingsWindow = SettingsWindow()
     private var engine: Engine!
     private var timer: Timer?
     private var settings: T3SettingsWindow?
+    private var hookListener: DispatchSourceRead?
     private let queue = DispatchQueue(label: "pillbox.engine")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        settingsWindow.registerOnFirstRun()
         let environment = Self.environment()
         let t3 = T3Connection(dataRoot: environment.dataRoot)
         var sources: [any AgentSource] = [ClaudeSource(), CodexSource(), t3]
@@ -31,6 +34,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presenter = StatusItemPresenter()
         settings = T3SettingsWindow(connection: t3)
         presenter.onPair = { [weak self] in self?.settings?.show() }
+        settingsWindow.onT3 = { [weak self] in self?.settings?.show() }
+        presenter.onSettings = { [weak self] in self?.settingsWindow.show() }
+        hookListener = HookSocket.listen { [weak self, engine] event in
+            engine?.ingest(event)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.refresh() } }
+        }
         presenter.onPin = { [engine] pinned in engine?.setPanelPinned(pinned) }
 
         refresh()
