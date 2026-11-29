@@ -14,6 +14,18 @@ final class HookFileStoreTests: XCTestCase {
         XCTAssertFalse(try store.isEnabled())
     }
 
+    func testRejectsSymlinkOutsideDataRoot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: outside) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent(".claude"), withDestinationURL: outside)
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        XCTAssertThrowsError(try store.preview(.install))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])
+    }
+
     func testBackupRoundTripAndStalePreview() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
