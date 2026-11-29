@@ -21,6 +21,7 @@ Each source is an adapter conforming to one `AgentSource` interface that emits `
 - If the T3 schema check fails, Pillbox stops reading SQLite and offers WebSocket pairing (`orchestration.subscribeShell`). Users can also opt into pairing up front.
 - A session launched by T3 Code is shown once, as a T3 Code row with a provider badge (Claude, Codex). Detection: the agent process descends from the T3 app, the Codex rollout has `originator: "T3 Code"`, or the Claude `--session-id` matches.
 - A session launched directly in a terminal shows as Claude or Codex.
+- Desktop apps: Claude Code inside Claude.app (transcript `entrypoint: claude-desktop`) shows as "Claude App". Codex inside the Codex desktop app (rollout `originator: Codex Desktop`) shows as "Codex App". The host is taken from these file markers first, and the process tree is a cross-check. Plain chats in Claude.app or ChatGPT.app live in the cloud and are out of scope.
 
 ## Hooks
 
@@ -43,8 +44,8 @@ Each source is an adapter conforming to one `AgentSource` interface that emits `
   - Simultaneous events are merged into one panel.
   - It never takes focus. It does not open during Focus/Do Not Disturb or full screen apps; only the pill changes.
 - Each row: host icon with provider badge, project name, session title (T3 thread title, or first prompt), state, elapsed time. No agent output text.
-- Done sessions stay until clicked or the process exits. Sessions whose process exited hide after 10 minutes. The pill counts only working and needs-you sessions.
-- Clicking a row jumps to the session: T3 via `t3code://threads/{environmentId}/{threadId}`, terminal sessions by activating the terminal app.
+- Done sessions stay until clicked or the session ends. A session ends when its process exits. A desktop-app session has no process of its own, so it ends after 30 minutes without file activity. Ended sessions hide after 10 minutes. The pill counts only working and needs-you sessions.
+- Clicking a row jumps to the session: T3 via `t3code://threads/{environmentId}/{threadId}`, terminal sessions by activating the terminal app, Claude App and Codex App sessions by activating that app (or a deep link if one exists).
 - First launch: the list appears immediately, with a single hint row to enable alerts. No onboarding flow.
 - English UI using String Catalogs for later localization.
 
