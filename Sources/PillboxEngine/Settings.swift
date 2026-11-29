@@ -5,11 +5,17 @@ public struct Settings {
     private let defaults: UserDefaults
     private let register: () throws -> Void
     private let unregister: () throws -> Void
+    private let canRegister: () -> Bool
 
-    public init(defaults: UserDefaults = .standard, register: @escaping () throws -> Void, unregister: @escaping () throws -> Void) {
+    public init(defaults: UserDefaults = .standard, register: @escaping () throws -> Void, unregister: @escaping () throws -> Void, canRegister: @escaping () -> Bool = { Settings.isRealInstall(environment: ProcessInfo.processInfo.environment, bundleURL: Bundle.main.bundleURL) }) {
         self.defaults = defaults
         self.register = register
         self.unregister = unregister
+        self.canRegister = canRegister
+    }
+
+    public static func isRealInstall(environment: [String: String], bundleURL: URL) -> Bool {
+        environment["PILLBOX_DATA_ROOT"] == nil && bundleURL.pathExtension.lowercased() == "app"
     }
 
     public var suppressExpansion: Bool {
@@ -18,14 +24,13 @@ public struct Settings {
     }
 
     public func registerOnFirstRun() throws {
-        guard !defaults.bool(forKey: "loginRegistrationAttempted") else { return }
-        // Record the attempt before calling the system, so failures do not cause repeated prompts.
-        defaults.set(true, forKey: "loginRegistrationAttempted")
+        guard canRegister(), !defaults.bool(forKey: "loginRegistrationAttempted") else { return }
         try register()
+        defaults.set(true, forKey: "loginRegistrationAttempted")
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) throws {
-        if enabled { try register() } else { try unregister() }
+        if enabled { if canRegister() { try register() } } else { try unregister() }
     }
 }
 

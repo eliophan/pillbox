@@ -99,6 +99,7 @@ struct ProductLogo: View {
         case .claude: Color(red: 0.85, green: 0.47, blue: 0.34)
         case .codex: .white
         case .t3: .black
+        case .other: .gray
         }
     }
 
@@ -107,6 +108,7 @@ struct ProductLogo: View {
         case .claude: "asterisk"
         case .codex: "circle.hexagongrid"
         case .t3: "square.stack.3d.up.fill"
+        case .other: "terminal"
         }
     }
 }

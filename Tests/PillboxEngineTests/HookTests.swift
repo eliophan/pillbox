@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import Testing
 @testable import PillboxEngine
 
@@ -12,6 +13,8 @@ struct HookTests {
         ("claude", "Notification", "agent_needs_input", .needsYou(.input)),
         ("claude", "Stop", "", .done), ("claude", "SessionEnd", "", .ended),
         ("claude", "UserPromptSubmit", "", .working),
+        ("claude", "SessionStart", "", .working),
+        ("codex", "SessionStart", "", .working),
         ("codex", "PermissionRequest", "", .needsYou(.approval)),
         ("codex", "Stop", "", .done), ("codex", "UserPromptSubmit", "", .working),
     ])
@@ -19,6 +22,29 @@ struct HookTests {
         let payload = try JSONSerialization.data(withJSONObject: ["session_id": "abc", "cwd": "/tmp/p", "hook_event_name": name, "notification_type": notification])
         let event = try #require(HookEvent.from(payload: payload, source: source))
         #expect(event.state == expected)
+    }
+
+    @Test func unknownSourceCreatesGenericSession() throws {
+        let h = Harness()
+        let engine = Engine(sources: [], environment: h.environment)
+        let event = HookEvent(version: 1, event: "working", sessionId: "xyz", cwd: "/tmp", source: "gemini", title: nil)
+        engine.ingest(event)
+        let session = try #require(engine.refresh().sessions.first)
+        #expect(session.product.displayName == "gemini")
+        #expect(session.product == .other("gemini"))
+    }
+
+    @Test func sessionStartCreatesAndRefreshesWorkingSession() throws {
+        let h = Harness()
+        let engine = Engine(sources: [], environment: h.environment)
+        let start = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"SessionStart"}"#.utf8), source: "claude"))
+        engine.ingest(start)
+        #expect(engine.refresh().sessions.first?.state == .working)
+        let approval = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"PermissionRequest"}"#.utf8), source: "claude"))
+        engine.ingest(approval)
+        #expect(engine.refresh().sessions.first?.state == .needsYou(.approval))
+        engine.ingest(start)
+        #expect(engine.refresh().sessions.first?.state == .working)
     }
 
     @Test func mergesMatchingSession() throws {
@@ -53,6 +79,34 @@ struct HookExecutableTests {
         try input.fileHandleForWriting.close()
         process.waitUntilExit()
         return (process.terminationStatus, Date().timeIntervalSince(start))
+    }
+
+    @Test(arguments: ["open", "closed", "read-error", "missing-socket"])
+    func exitsPromptly(input: String) throws {
+        let process = Process()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        process.executableURL = root.appendingPathComponent(".build/debug/pillbox-hook")
+        process.arguments = ["claude"]
+        var env = ProcessInfo.processInfo.environment
+        env["PILLBOX_HOOK_SOCKET"] = "/tmp/pillbox-missing-\(UUID().uuidString).sock"
+        process.environment = env
+        let pipe = Pipe()
+        let directory = FileHandle(fileDescriptor: open("/tmp", O_RDONLY), closeOnDealloc: true)
+        defer { try? directory.close(); try? pipe.fileHandleForWriting.close() }
+        process.standardInput = input == "closed" ? FileHandle.nullDevice : (input == "read-error" ? directory : pipe.fileHandleForReading)
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        let start = Date()
+        try process.run()
+        if input == "missing-socket" {
+            pipe.fileHandleForWriting.write(Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"Stop"}"#.utf8))
+            try pipe.fileHandleForWriting.close()
+        }
+        let result = exited.wait(timeout: .now() + 0.2)
+        if result != .success { process.terminate(); process.waitUntilExit() }
+        #expect(result == .success)
+        #expect(process.terminationStatus == 0)
+        #expect(Date().timeIntervalSince(start) < 0.2)
     }
 
     @Test func missingSocketExitsQuickly() throws {

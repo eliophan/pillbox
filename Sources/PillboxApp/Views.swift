@@ -73,9 +73,7 @@ struct ListPanel: View {
 
     @ViewBuilder private var list: some View {
         let snapshot = model.snapshot
-        let groups = Product.allCases.filter { product in
-            snapshot.sessions.contains { $0.product == product } || snapshot.pairingRequired.contains(product)
-        }
+        let groups = Product.ordered(snapshot.sessions.map(\.product) + snapshot.pairingRequired)
         VStack(alignment: .leading, spacing: 0) {
             if groups.isEmpty {
                 Text("No agents running", bundle: .module)
