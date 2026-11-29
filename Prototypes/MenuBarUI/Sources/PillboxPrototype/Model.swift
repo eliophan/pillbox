@@ -2,7 +2,7 @@
 import SwiftUI
 
 enum Host: String, CaseIterable {
-    case claude = "Claude", codex = "Codex", t3 = "T3 Code", claudeApp = "Claude App", codexApp = "Codex App"
+    case claude = "Claude", t3 = "T3 Code", codex = "Codex", claudeApp = "Claude App", codexApp = "Codex App"
 
     var group: String {
         switch self {
@@ -21,7 +21,7 @@ enum Host: String, CaseIterable {
 }
 
 enum Product: String, CaseIterable {
-    case claude = "Claude", codex = "Codex", t3 = "T3 Code"
+    case claude = "Claude", t3 = "T3 Code", codex = "Codex"
     var bundleID: String {
         switch self {
         case .claude: return "com.anthropic.claudefordesktop"

@@ -92,23 +92,19 @@ struct ProductLogo: View {
     }
 }
 
-/// Avatar group in the shadcn style: overlapping logos with a ring and a "+N" overflow.
+/// Avatar group in the shadcn style: overlapping logos, same size as a single logo, no ring.
 struct LogoStack: View {
     let products: [Product]
-    var size: CGFloat = 14
-    var ring: Color
+    var size: CGFloat = 16
     var max = 3
     var body: some View {
         HStack(spacing: -size * 0.3) {
             ForEach(Array(products.prefix(max).enumerated()), id: \.element) { i, p in
-                ProductLogo(product: p, size: size)
-                    .overlay(Circle().strokeBorder(ring, lineWidth: 1.25))
-                    .zIndex(Double(products.count - i))
+                ProductLogo(product: p, size: size).zIndex(Double(products.count - i))
             }
             if products.count > max {
                 Text("+\(products.count - max)").font(.system(size: size * 0.45, weight: .bold))
                     .frame(width: size, height: size).background(Circle().fill(Color(white: 0.25)))
-                    .overlay(Circle().strokeBorder(ring, lineWidth: 1.25))
             }
         }
     }
@@ -158,14 +154,14 @@ struct PillView: View {
                 StatusIcon(status: .working, size: 11)
                 Text("\(store.active.count) working").monospacedDigit()
             } else {
-                LogoStack(products: products, size: 16, ring: Color(red: 0.1, green: 0.1, blue: 0.13))
+                LogoStack(products: products, size: 16)
                 StatusIcon(status: .working, size: 11)
                 Text("\(store.active.count)").monospacedDigit()
             }
         }
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(.white)
-        .padding(.leading, 5).padding(.trailing, 10)
+        .padding(.horizontal, 8)
         .frame(height: 24)
         .background(Capsule().fill(Self.fill))
         .animation(.snappy(duration: 0.3), value: store.flash)
@@ -203,8 +199,7 @@ struct EventCard: View {
                 ProductLogo(product: s.host.product, size: 30)
                     .overlay(alignment: .bottomTrailing) {
                         if s.host.product == .t3 {
-                            ProductLogo(product: s.provider == .claude ? .claude : .codex, size: 14)
-                                .overlay(Circle().strokeBorder(.black, lineWidth: 1.5)).offset(x: 3, y: 3)
+                            ProductLogo(product: s.provider == .claude ? .claude : .codex, size: 14).offset(x: 3, y: 3)
                         }
                     }
                 VStack(alignment: .leading, spacing: 2) {
@@ -254,12 +249,12 @@ struct ListPanel: View {
                 Text("No agents running").font(.system(size: 12)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 24)
             }
-            ForEach(Product.allCases, id: \.self) { p in
+            let groups = Product.allCases.filter { p in store.sessions.contains { $0.host.product == p } }
+            ForEach(Array(groups.enumerated()), id: \.element) { i, p in
+                if i > 0 { Divider().overlay(.white.opacity(0.08)).padding(.horizontal, 12).padding(.top, 6) }
                 let items = store.sorted.filter { $0.host.product == p }
-                if !items.isEmpty {
-                    SectionHeader(product: p, items: items)
-                    ForEach(items) { s in SessionRow(store: store, s: s) }
-                }
+                SectionHeader(product: p, items: items)
+                ForEach(items) { s in SessionRow(store: store, s: s) }
             }
             Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
             HStack(spacing: 6) {
