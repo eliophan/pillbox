@@ -85,7 +85,6 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
     private static func session(from parsed: Parsed, turn: Turn, file: TranscriptFile, now: Date) -> AgentSession? {
         let host: Host
         switch parsed.entrypoint {
-        case "t3-code": return nil
         case "claude-desktop": host = .app
         default: host = .terminal
         }
@@ -100,7 +99,8 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
             started: turn.working ? turn.promptAt : parsed.startedAt,
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
-            changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now)
+            changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
+            sourceMarker: parsed.entrypoint, sourceSessionID: URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent, sourceCwd: parsed.cwd
         )
     }
 

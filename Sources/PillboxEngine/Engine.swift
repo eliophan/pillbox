@@ -5,8 +5,12 @@ public struct RunningProcess: Sendable, Hashable {
     public var pid: Int32
     public var name: String
     public var cwd: String?
+    public var ppid: Int32?
+    public var arguments: String?
 
-    public init(pid: Int32, name: String, cwd: String?) {
+    public init(pid: Int32, name: String, cwd: String?, ppid: Int32? = nil, arguments: String? = nil) {
+        self.ppid = ppid
+        self.arguments = arguments
         self.pid = pid
         self.name = name
         self.cwd = cwd
@@ -103,18 +107,48 @@ public final class Engine: @unchecked Sendable {
         defer { lock.unlock() }
         let now = environment.now()
         var pairing: [Product] = []
-        let visible = sources
+        let raw = sources
             .flatMap { source in
                 let sessions = source.sessions(in: environment)
                 if case .pairingRequired(let product) = source.health() { pairing.append(product) }
                 return sessions
             }
+        let visible = Self.attribute(raw, processes: environment.processes())
             .filter { session in
                 session.state != .ended || now.timeIntervalSince(session.changed) < Self.hideEndedAfter
             }
             .sorted(by: Self.order)
         let presentation = policy.update(sessions: visible, now: now, suppressExpansion: environment.suppressExpansion())
         return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
+    }
+
+    static func attribute(_ sessions: [AgentSession], processes: [RunningProcess]) -> [AgentSession] {
+        let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+        func t3Ancestor(_ process: RunningProcess) -> Bool {
+            var parent = process.ppid
+            var seen: Set<Int32> = []
+            while let pid = parent, seen.insert(pid).inserted, let p = byPID[pid] {
+                if p.name == "T3 Code" || p.name == "T3 Code Helper" { return true }
+                parent = p.ppid
+            }
+            return false
+        }
+        let owned = Set(sessions.filter { $0.product == .t3 }.compactMap(\.sourceSessionID))
+        return sessions.filter { $0.product == .t3 || $0.sourceSessionID.map { !owned.contains($0) } != false }.map { session in
+            var s = session
+            let matchingProcess = processes.contains { p in
+                guard t3Ancestor(p), p.name == s.product.rawValue else { return false }
+                if let id = s.sourceSessionID, p.arguments?.contains("--session-id=\(id)") == true { return true }
+                return s.sourceCwd != nil && p.cwd == s.sourceCwd && s.sourceMarker != "claude-desktop" && s.sourceMarker != "Codex Desktop"
+            }
+            if matchingProcess || (s.product == .codex && s.sourceMarker == "T3 Code") ||
+               (s.product == .claude && s.sourceMarker == "t3-code") {
+                s.provider = s.product == .claude ? .claude : .codex
+                s.product = .t3
+                s.host = .t3
+            }
+            return s
+        }
     }
 
     /// The user opened the panel by clicking the pill or closed it.

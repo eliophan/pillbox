@@ -5,21 +5,22 @@ import Foundation
 public enum SystemProcesses {
     /// Processes owned by the current user whose executable name is in `names`.
     public static func list(named names: Set<String> = ["codex", "claude"]) -> [RunningProcess] {
-        let count = proc_listallpids(nil, 0)
-        guard count > 0 else { return [] }
-        var pids = [pid_t](repeating: 0, count: Int(count) + 64)
-        let filled = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        guard filled > 0 else { return [] }
-
-        var result: [RunningProcess] = []
-        for pid in pids.prefix(Int(filled)) where pid > 0 {
-            var name = [CChar](repeating: 0, count: 256)
-            guard proc_name(pid, &name, UInt32(name.count)) > 0 else { continue }
-            let processName = String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            guard names.contains(processName) else { continue }
-            result.append(RunningProcess(pid: pid, name: processName, cwd: cwd(of: pid)))
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/ps")
+        task.arguments = ["-axo", "pid=,ppid=,comm=,args="]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        guard (try? task.run()) != nil else { return [] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        guard task.terminationStatus == 0, let output = String(data: data, encoding: .utf8) else { return [] }
+        return output.split(separator: "\n").compactMap { line in
+            let parts = line.split(maxSplits: 3, whereSeparator: \.isWhitespace)
+            guard parts.count == 4, let pid = Int32(parts[0]), let ppid = Int32(parts[1]) else { return nil }
+            let name = URL(fileURLWithPath: String(parts[2])).lastPathComponent
+            return RunningProcess(pid: pid, name: name, cwd: names.contains(name) ? cwd(of: pid) : nil,
+                                  ppid: ppid, arguments: String(parts[3]))
         }
-        return result
     }
 
     private static func cwd(of pid: pid_t) -> String? {

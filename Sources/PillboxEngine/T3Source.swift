@@ -8,7 +8,7 @@ public final class T3Source: AgentSource, @unchecked Sendable {
     /// What `sessions(in:)` needs from T3's schema. Anything else in a table is ignored.
     static let requiredColumns: [String: [String]] = [
         "orchestration_v2_projection_threads": [
-            "thread_id", "project_id", "title", "default_provider", "updated_at", "archived_at", "deleted_at", "payload_json",
+            "thread_id", "project_id", "title", "default_provider", "active_provider_thread_id", "updated_at", "archived_at", "deleted_at", "payload_json",
         ],
         "orchestration_v2_projection_runs": ["run_id", "thread_id", "ordinal", "status", "requested_at", "completed_at", "payload_json"],
         "orchestration_v2_projection_runtime_requests": ["thread_id", "kind", "status"],
@@ -89,7 +89,7 @@ public final class T3Source: AgentSource, @unchecked Sendable {
              WHERE q.thread_id = t.thread_id AND q.status = 'pending' AND q.kind != 'user_input'),
             json_extract(t.payload_json, '$.snoozedUntil'),
             json_extract(t.payload_json, '$.snoozedAt'),
-            json_extract(t.payload_json, '$.lastVisitedAt')
+            json_extract(t.payload_json, '$.lastVisitedAt'), t.active_provider_thread_id
         FROM orchestration_v2_projection_threads t
         LEFT JOIN projection_projects p ON p.project_id = t.project_id
         WHERE t.updated_at >= ?1 AND t.deleted_at IS NULL AND t.archived_at IS NULL
@@ -139,7 +139,8 @@ public final class T3Source: AgentSource, @unchecked Sendable {
         return AgentSession(
             id: "t3:" + id, product: .t3, host: .t3, project: project, title: title,
             state: state, started: min(started, now), changed: min(changed, now),
-            provider: provider(row[3].text), jumpTarget: deepLink(environmentID: environmentID, threadID: id)
+            provider: provider(row[3].text), jumpTarget: deepLink(environmentID: environmentID, threadID: id),
+            sourceSessionID: row[15].text
         )
     }
 

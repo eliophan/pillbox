@@ -71,7 +71,7 @@ struct CodexSourceTests {
         #expect(h.engine().refresh().sessions.first?.state == .done)
     }
 
-    @Test("originator maps to host: terminal Codex, Codex Desktop app, T3 excluded")
+    @Test("originator maps to host: terminal Codex, Codex Desktop app, T3 attributed")
     func originatorMapsToHost() {
         let h = Harness()
         let turn = [Rollout.taskStarted(at: h.now)]
@@ -87,7 +87,7 @@ struct CodexSourceTests {
         let sessions = h.engine().refresh().sessions
         let hosts = Dictionary(uniqueKeysWithValues: sessions.map { ($0.project, $0.host) })
 
-        #expect(hosts == ["atlas": .terminal, "notes": .app, "exec": .terminal])
+        #expect(hosts == ["atlas": .terminal, "notes": .app, "exec": .terminal, "other": .t3])
     }
 
     @Test("the title skips injected AGENTS.md and environment messages")

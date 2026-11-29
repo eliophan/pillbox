@@ -78,7 +78,6 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
     private static func session(from parsed: Parsed, turn: Turn, file: RolloutFile, now: Date) -> AgentSession? {
         let host: Host
         switch parsed.originator {
-        case "T3 Code": return nil
         case "Codex Desktop": host = .app
         default: host = .terminal
         }
@@ -93,7 +92,8 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
             started: turn.working ? turn.at : parsed.startedAt,
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
-            changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now)
+            changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
+            sourceMarker: parsed.originator, sourceSessionID: String(URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent.suffix(36)), sourceCwd: parsed.cwd
         )
     }
 

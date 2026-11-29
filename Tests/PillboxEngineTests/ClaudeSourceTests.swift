@@ -111,7 +111,7 @@ struct ClaudeSourceTests {
         #expect(h.claudeEngine().refresh().sessions.first?.title == "Uploader retries")
     }
 
-    @Test("entrypoint maps to host: claude-desktop is the app, t3-code is skipped, the rest are terminals")
+    @Test("entrypoint maps to host: claude-desktop is the app, t3-code is attributed, the rest are terminals")
     func entrypointMapsToHost() {
         let h = Harness()
         func write(_ id: String, _ cwd: String, _ entrypoint: String) {
@@ -127,7 +127,7 @@ struct ClaudeSourceTests {
         let sessions = h.claudeEngine().refresh().sessions
         let hosts = Dictionary(uniqueKeysWithValues: sessions.map { ($0.project, $0.host) })
 
-        #expect(hosts == ["atlas": .terminal, "notes": .app, "exec": .terminal])
+        #expect(hosts == ["atlas": .terminal, "notes": .app, "exec": .terminal, "other": .t3])
     }
 
     @Test("a terminal session with no claude process in its cwd has ended")
