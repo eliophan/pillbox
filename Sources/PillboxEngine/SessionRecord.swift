@@ -162,11 +162,16 @@ func reconcile(
         let previous = records[row.id] ?? hook.flatMap { records[$0.rowID] }
         observations[row.id] = ReconcileObservation(row, hook: applied, previous: previous, pending: pendingHooks, now: now)
     }
-    for hook in hooks.values where next.evictedFiles[hook.identity] == nil {
+    for hook in hooks.values {
         let previous = records[hook.rowID]
+        let tombstoned = next.evictedFiles[hook.identity] != nil
+        if tombstoned, previous == nil {
+            guard pendingHooks[hook.identity] != nil, hook.event.state != .ended else { continue }
+        }
         let row = hook.row(started: previous?.observation.started ?? hook.received)
         for attributed in processes.attribute([row]) {
-            observations[row.id] = ReconcileObservation(attributed, hook: hook, previous: previous, pending: pendingHooks, now: now)
+            observations[row.id] = ReconcileObservation(attributed, hook: hook, previous: previous, pending: pendingHooks,
+                now: now, awaitsResumedProcess: tombstoned && previous?.lastBoundProcess == nil)
         }
     }
 
@@ -185,12 +190,14 @@ private struct ReconcileObservation {
     let fileActivity: Date?
     let lastActivity: Date
     let hasNewActivity: Bool
+    let awaitsResumedProcess: Bool
 
     init(_ row: AgentSession, hook: HookObservation?, previous: SessionRecord?,
-         pending: [SourceSessionIdentity: HookObservation], now: Date) {
+         pending: [SourceSessionIdentity: HookObservation], now: Date, awaitsResumedProcess: Bool = false) {
         self.row = row
         self.hook = hook
         self.previous = previous
+        self.awaitsResumedProcess = awaitsResumedProcess
         if let hook, let state = hook.event.state {
             self.row.state = state
             self.row.changed = hook.received
@@ -216,7 +223,7 @@ private struct ReconcileObservation {
 
     func record(binding: RunningProcess?, processes: SessionProcesses, now: Date) -> SessionRecord? {
         let endedAt: Date?
-        if row.state == .ended || tracksProcess && binding == nil {
+        if row.state == .ended || tracksProcess && binding == nil && !awaitsResumedProcess {
             if let ended = previous?.phase.endedAt, !hasNewActivity {
                 endedAt = ended
             } else {
@@ -224,7 +231,7 @@ private struct ReconcileObservation {
                 endedAt = previous?.lastBoundProcess == nil && previous?.phase.endedAt == nil
                     ? min(lastActivity, now) : now
             }
-        } else if usesInactivity && !processes.hasT3Process(row) {
+        } else if (usesInactivity || awaitsResumedProcess && binding == nil) && !processes.hasT3Process(row) {
             let timeout = (fileActivity ?? lastActivity).addingTimeInterval(Engine.appInactivityEnd)
             endedAt = now >= timeout ? timeout : nil
         } else {

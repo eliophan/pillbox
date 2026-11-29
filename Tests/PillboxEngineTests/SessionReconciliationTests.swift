@@ -118,4 +118,37 @@ struct SessionReconciliationTests {
         let resumed = try #require(engine.refresh().sessions.first)
         #expect(resumed.id == first.id && resumed.state == .working && resumed.terminalPID == 43)
     }
+
+    @Test(arguments: [false, true])
+    func approvalReopensEvictedClaudeSessionWithoutAFileChange(processVisible: Bool) throws {
+        let h = Harness()
+        let transcript = Transcript()
+        h.writeTranscript(lines: [transcript.prompt("Start", at: h.now)])
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd, startedAt: h.now)]
+        let engine = h.claudeEngine()
+        #expect(engine.refresh().sessions.first?.state == .working)
+
+        h.advance(1)
+        h.processes = []
+        #expect(engine.refresh().sessions.first?.state == .ended)
+        h.advance(Engine.hideEndedAfter)
+        #expect(engine.refresh().sessions.isEmpty)
+
+        if processVisible {
+            h.processes = [RunningProcess(pid: 43, name: "claude", cwd: transcript.cwd, startedAt: h.now)]
+        }
+        #expect(engine.refresh().sessions.isEmpty)
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "session_id": transcript.sessionId, "cwd": transcript.cwd, "hook_event_name": "PermissionRequest",
+        ])
+        engine.ingest(try #require(HookEvent.from(payload: payload, source: "claude")))
+        for _ in 0..<2 {
+            let rows = engine.refresh().sessions
+            #expect(rows.count == 1)
+            let resumed = try #require(rows.first)
+            #expect(resumed.sourceSessionID == transcript.sessionId)
+            #expect(resumed.state == .needsYou(.approval))
+            #expect(resumed.terminalPID == (processVisible ? 43 : nil))
+        }
+    }
 }
