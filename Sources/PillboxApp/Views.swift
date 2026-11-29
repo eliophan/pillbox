@@ -11,6 +11,7 @@ final class SnapshotModel: ObservableObject {
     var onReview: () -> Void = {}
     var onLater: () -> Void = {}
     var onPair: () -> Void = {}
+    var onSelect: (AgentSession) -> Void = { _ in }
 }
 
 // MARK: - Pill
@@ -83,7 +84,7 @@ struct ListPanel: View {
                 let items = snapshot.sessions.filter { $0.product == product }
                 GroupHeader(product: product, items: items)
                 if snapshot.pairingRequired.contains(product) { PairingRow(product: product, action: model.onPair) }
-                ForEach(items) { SessionRow(session: $0, now: snapshot.generatedAt) }
+                ForEach(items) { SessionRow(session: $0, now: snapshot.generatedAt, onSelect: model.onSelect) }
             }
             Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
             HStack {
@@ -146,6 +147,7 @@ private extension Product {
 private struct SessionRow: View {
     let session: AgentSession
     let now: Date
+    let onSelect: (AgentSession) -> Void
     @State private var hover = false
 
     var body: some View {
@@ -180,7 +182,7 @@ private struct SessionRow: View {
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture {
-            if let target = session.jumpTarget { NSWorkspace.shared.open(target) }
+            onSelect(session)
         }
     }
 

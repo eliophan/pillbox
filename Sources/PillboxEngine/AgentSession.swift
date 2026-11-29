@@ -58,12 +58,16 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     public var provider: Provider?
     /// Where a click on the row goes, when the product has a deep link.
     public var jumpTarget: URL?
+    public var terminalPID: Int32?
+    public var lastFileActivity: Date?
 
     public init(
         id: String, product: Product, host: Host, project: String, title: String,
         state: SessionState, started: Date, changed: Date,
-        provider: Provider? = nil, jumpTarget: URL? = nil
+        provider: Provider? = nil, jumpTarget: URL? = nil, terminalPID: Int32? = nil, lastFileActivity: Date? = nil
     ) {
+        self.terminalPID = terminalPID
+        self.lastFileActivity = lastFileActivity
         self.provider = provider
         self.jumpTarget = jumpTarget
         self.id = id

@@ -38,6 +38,8 @@ final class StatusItemPresenter: Presenter {
     }
     var onSettings: () -> Void = {}
 
+    var onSelect: (AgentSession) -> Void = { _ in }
+
     init() {
         pillHost = PassthroughHostingView(rootView: PillView(model: model))
         panelHost = NSHostingView(rootView: ListPanel(model: model))
@@ -54,6 +56,7 @@ final class StatusItemPresenter: Presenter {
         panel.setAccessibilityLabel(String(localized: "Pillbox sessions", bundle: .module))
 
         model.onSettings = { [weak self] in self?.hidePanel(); self?.onSettings() }
+        model.onSelect = { [weak self] session in self?.onSelect(session) }
         model.onReview = { [weak self] in self?.pinOpen() }
         model.onLater = { [weak self] in self?.dismissCard() }
 
