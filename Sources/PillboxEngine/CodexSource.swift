@@ -5,7 +5,7 @@ import Foundation
 /// - `task_started` means working; `task_complete` or `turn_aborted` means done.
 /// - The engine uses the originator and process snapshot to assign hosts and track liveness.
 public final class CodexSource: AgentSource, @unchecked Sendable {
-    /// Rollouts untouched for longer than this are not read at all.
+    /// Rollouts older than this are read only while bound to a live process.
     static let lookback: TimeInterval = 24 * 3600
 
     private struct Parsed {
@@ -28,9 +28,8 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
 
     public func sessions(in environment: EngineEnvironment) -> [AgentSession] {
         let now = environment.now()
-        let liveCwds = Set(environment.processes().filter { $0.name == "codex" }.compactMap(\.cwd))
         let cutoff = now.addingTimeInterval(-Self.lookback)
-        let found = rolloutFiles(under: environment.dataRoot, newerThan: liveCwds.isEmpty ? cutoff : .distantPast)
+        let found = rolloutFiles(under: environment.dataRoot, cutoff: cutoff, boundIDs: environment.boundLiveSessionIDs)
 
         lock.lock()
         defer { lock.unlock() }
@@ -41,7 +40,7 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
             let parsed = cache.value(path: file.path, modified: file.modified, size: file.size) {
                 Self.parse(url: URL(fileURLWithPath: file.path))
             }
-            guard let parsed, let turn = parsed.turn, file.modified >= cutoff || liveCwds.contains(parsed.cwd) else { continue }
+            guard let parsed, let turn = parsed.turn else { continue }
             raw.append(Self.session(from: parsed, turn: turn, file: file, now: now))
         }
         cache.retain(live)
@@ -52,8 +51,8 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
 
     private static func session(from parsed: Parsed, turn: Turn, file: RolloutFile, now: Date) -> AgentSession {
         let project = URL(fileURLWithPath: parsed.cwd).lastPathComponent
-        return AgentSession(
-            id: "codex:" + file.path,
+        var session = AgentSession(
+            id: file.sessionID,
             product: .codex,
             host: .terminal,
             project: project.isEmpty ? parsed.cwd : project,
@@ -66,6 +65,8 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
             lastFileActivity: min(file.modified, now),
             sourceMarker: parsed.originator, sourceSessionID: String(URL(fileURLWithPath: file.path).deletingPathExtension().lastPathComponent.suffix(36)), sourceCwd: parsed.cwd
         )
+        session.sourceStartedAt = parsed.startedAt
+        return session
     }
 
     // MARK: Files
@@ -74,9 +75,10 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
         var path: String
         var modified: Date
         var size: Int
+        var sessionID: String { "codex:" + path }
     }
 
-    private func rolloutFiles(under root: URL, newerThan cutoff: Date) -> [RolloutFile] {
+    private func rolloutFiles(under root: URL, cutoff: Date, boundIDs: Set<String>) -> [RolloutFile] {
         let sessions = root.appendingPathComponent(".codex/sessions", isDirectory: true)
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
         guard let walker = FileManager.default.enumerator(at: sessions, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
@@ -86,9 +88,10 @@ public final class CodexSource: AgentSource, @unchecked Sendable {
         for case let url as URL in walker {
             guard url.lastPathComponent.hasPrefix("rollout-"), url.pathExtension == "jsonl",
                   let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
-                  let modified = values.contentModificationDate, modified >= cutoff
+                  let modified = values.contentModificationDate
             else { continue }
-            files.append(RolloutFile(path: url.path, modified: modified, size: values.fileSize ?? 0))
+            let file = RolloutFile(path: url.path, modified: modified, size: values.fileSize ?? 0)
+            if modified >= cutoff || boundIDs.contains(file.sessionID) { files.append(file) }
         }
         return files
     }

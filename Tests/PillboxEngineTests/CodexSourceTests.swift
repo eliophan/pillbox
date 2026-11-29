@@ -241,9 +241,12 @@ extension Date {
 
 @Test func oldRolloutWithLiveProcessRemainsVisible() {
     let h = Harness()
-    h.writeRollout(at: h.now.addingTimeInterval(-90000), lines: [Rollout.taskStarted(at: h.now.addingTimeInterval(-90000))])
+    h.writeRollout(lines: [Rollout.taskStarted(at: h.now)])
     h.processes = [RunningProcess(pid: 9, name: "codex", cwd: "/Users/dev/atlas")]
-    #expect(h.engine().refresh().sessions.first?.state == .working)
+    let engine = h.engine()
+    #expect(engine.refresh().sessions.first?.terminalPID == 9)
+    h.advance(25 * 3600)
+    #expect(engine.refresh().sessions.first?.state == .working)
 }
 
 @Test func liveDirectoryDoesNotAdmitUnrelatedOldRollout() {
@@ -255,4 +258,37 @@ extension Date {
     let rows = h.engine().refresh().sessions
     #expect(rows.count == 1)
     #expect(rows.first?.id.contains("new") == true)
+}
+
+@Test func liveCwdOnlyAdmitsTheBoundOldRollout() throws {
+    let h = Harness()
+    let start = h.now
+    let bound = h.writeRollout(lines: [Rollout.taskStarted(at: start)])
+    h.processes = [RunningProcess(pid: 42, name: "codex", cwd: "/Users/dev/atlas", startedAt: start)]
+    let source = CodexSource()
+    let engine = Engine(sources: [source], environment: h.environment)
+    let initiallyBound = try #require(engine.refresh().sessions.first)
+    #expect(initiallyBound.terminalPID == 42)
+
+    h.advance(25 * 3600)
+    func writeHistory(title: String) {
+        for index in 0..<50 {
+            h.writeRollout(id: "old-\(index)", at: start, lines: [
+                Rollout.userMessage(title, at: start), Rollout.taskStarted(at: start),
+            ])
+        }
+    }
+    writeHistory(title: "before")
+    let completed = start.addingTimeInterval(1)
+    h.append([Rollout.taskComplete(at: completed)], to: bound, touch: completed)
+    let rows = engine.refresh().sessions
+    #expect(rows.map(\.id) == [initiallyBound.id])
+    #expect(rows.first?.state == .done)
+
+    // Same size and mtime: any history parsed above would still have its original title cached.
+    writeHistory(title: "edited")
+    h.now = completed
+    let history = source.sessions(in: h.environment).compactMap(\.title)
+    #expect(history.count == 50)
+    #expect(Set(history) == ["edited"])
 }

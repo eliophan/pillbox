@@ -1,0 +1,66 @@
+import Foundation
+import Testing
+@testable import PillboxEngine
+
+struct SessionReconciliationTests {
+    @Test(arguments: [false, true])
+    func bindingsAreRecomputedWhenACloserSessionAppears(twoProcesses: Bool) throws {
+        let h = Harness()
+        let cwd = "/Users/dev/atlas"
+        let oldStart = h.now
+        let newStart = oldStart.addingTimeInterval(120)
+        h.writeRollout(id: "old", lines: [Rollout.taskStarted(at: oldStart)])
+        let closer = RunningProcess(pid: 11, name: "codex", cwd: cwd, startedAt: newStart)
+        h.processes = [closer]
+        h.now = newStart
+        let engine = h.engine()
+        let initiallyBound = try #require(engine.refresh().sessions.first)
+        #expect(initiallyBound.terminalPID == 11)
+
+        let fresh = h.writeRollout(id: "fresh", lines: [Rollout.taskStarted(at: newStart)])
+        if twoProcesses {
+            h.processes.append(RunningProcess(pid: 22, name: "codex", cwd: cwd, startedAt: oldStart))
+        }
+        let rows = engine.refresh().sessions
+        #expect(rows.first { $0.id.hasSuffix("/" + fresh.lastPathComponent) }?.terminalPID == 11)
+        let older = try #require(rows.first { $0.id == initiallyBound.id })
+        #expect(older.state == (twoProcesses ? .working : .ended))
+        #expect(older.terminalPID == (twoProcesses ? 22 : nil))
+
+        if !twoProcesses {
+            h.processes.append(RunningProcess(pid: 22, name: "codex", cwd: cwd, startedAt: oldStart))
+            let rebound = engine.refresh().sessions.first { $0.id == initiallyBound.id }
+            #expect(rebound?.state == .working && rebound?.terminalPID == 22)
+        }
+    }
+
+    @Test(arguments: [(nil, false, false), ("/tmp/changed", false, false), (nil, true, true)]
+        as [(String?, Bool, Bool)])
+    func boundSessionEndsAfterCutoff(cwd: String?, unreadableStart: Bool, reusedPID: Bool) throws {
+        let h = Harness()
+        let start = h.now
+        h.writeRollout(lines: [Rollout.taskStarted(at: start)])
+        h.processes = [RunningProcess(pid: 42, name: "codex", cwd: "/Users/dev/atlas", startedAt: start)]
+        let engine = h.engine()
+        #expect(try #require(engine.refresh().sessions.first).terminalPID == 42)
+
+        h.advance(25 * 3600)
+        h.processes[0].cwd = cwd
+        if unreadableStart { h.processes[0].startedAt = nil }
+        let live = try #require(engine.refresh().sessions.first)
+        #expect(live.state == .working && live.terminalPID == 42)
+
+        h.advance(1)
+        h.processes = reusedPID
+            ? [RunningProcess(pid: 42, name: "codex", cwd: "/Users/dev/atlas", startedAt: h.now)]
+            : []
+        let endedAt = h.now
+        let ended = try #require(engine.refresh().sessions.first)
+        #expect(ended.id == live.id)
+        #expect(ended.state == .ended && ended.changed == endedAt)
+        h.advance(599)
+        #expect(engine.refresh().sessions.first?.changed == endedAt)
+        h.advance(1)
+        #expect(engine.refresh().sessions.isEmpty)
+    }
+}

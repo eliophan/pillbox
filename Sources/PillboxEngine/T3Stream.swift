@@ -22,21 +22,28 @@ struct T3URLSocket: T3Socket {
 }
 enum T3Stream {
     static func consume(socket: any T3Socket, shell: inout T3Shell, onDisconnect: () -> Void = {}, onUpdate: (T3Shell) -> Void = { _ in }) async throws {
-        defer { onDisconnect() }
-        let payload: [String: Any] = shell.sequence.map { ["afterSequence": $0] } ?? [:]
+        defer {
+            if shell.phase != .reconnecting {
+                shell.disconnect()
+                onUpdate(shell)
+            }
+            onDisconnect()
+        }
+        var payload: [String: Any] = ["requestCompletionMarker": true]
+        if let cursor = shell.sequence { payload["afterSequence"] = cursor }
         let request: [String: Any] = ["_tag": "Request", "id": 0, "tag": "orchestration.subscribeShell", "payload": payload, "headers": []]
         let data = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
         try await socket.send(String(decoding: data, as: UTF8.self))
-        while !Task.isCancelled {
-            let frame = try await socket.receive()
-            if let data = frame.data(using: .utf8),
-               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               object["_tag"] as? String == "Exit", object["requestId"] as? Int == 0 {
+        shell.sync()
+        onUpdate(shell)
+        while true {
+            try Task.checkCancellation()
+            try shell.apply(await socket.receive())
+            onUpdate(shell)
+            if shell.phase == .reconnecting {
                 await socket.close()
                 return
             }
-            try shell.apply(frame)
-            onUpdate(shell)
         }
     }
     static func socketURL(base: URL, ticket: String) throws -> URL {
