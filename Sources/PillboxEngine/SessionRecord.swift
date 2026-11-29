@@ -399,17 +399,15 @@ struct SessionProcesses {
 
             let previous = observation.previous?.lastBoundProcess
             let remembered = previous.flatMap(liveBinding(for:))
+            let hinted = hook?.event.pid.flatMap { pid in remembered?.pid == pid ? remembered : byPID[pid] }
             let candidates: [RunningProcess]
-            if let hook, let pid = hook.event.pid {
-                let reported = remembered?.pid == pid ? remembered : byPID[pid]
-                if let process = reported, process.name == row.product.rawValue, !t3PIDs.contains(pid),
-                   process.startedAt.map({ $0 <= hook.received }) ?? true {
-                    candidates = [process]
-                } else {
-                    candidates = []
-                }
+            let explicit: Bool
+            if let hook, let hinted, hinted.name == row.product.rawValue, !t3PIDs.contains(hinted.pid),
+               hinted.startedAt.map({ $0 <= hook.received }) ?? true {
+                candidates = [hinted]
+                explicit = true
             } else if previous != nil && remembered == nil && !observation.hasNewActivity {
-                candidates = []
+                continue
             } else {
                 var matching = row.sourceCwd.map { byLocation[Location(source: row.product.rawValue, cwd: $0), default: []] } ?? []
                 if let remembered {
@@ -417,6 +415,7 @@ struct SessionProcesses {
                     matching.append(remembered)
                 }
                 candidates = matching
+                explicit = false
             }
 
             for process in candidates {
@@ -425,7 +424,7 @@ struct SessionProcesses {
                 let start = row.sourceStartedAt ?? row.started
                 let distance = Self.distance(process, from: start)
                 pairs.append(Pair(session: row.id, sessionID: row.sourceSessionID ?? row.id, process: process,
-                    explicit: hook?.event.pid != nil, distance: distance,
+                    explicit: explicit, distance: distance,
                     incumbent: remembered?.pid == process.pid && observation.previous?.boundPid == process.pid))
             }
         }
