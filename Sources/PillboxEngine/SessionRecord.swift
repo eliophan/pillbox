@@ -158,8 +158,10 @@ func reconcile(
         let identity = SourceSessionIdentity(row)
         let hook = hooks[identity] ?? hooks.values.first { $0.matches(row) }
         if let hook { hooks.removeValue(forKey: hook.identity) }
-        let applied = hook.flatMap {
-            row.state != .ended && !(row.host == .t3 && row.jumpTarget != nil) && row.changed <= $0.received ? $0 : nil
+        // Only a newer turn in the file supersedes a hook; transcripts are written after the hook fires.
+        let applied = hook.flatMap { hook -> HookObservation? in
+            let superseded = row.turnEventAt.map { $0 > hook.received } ?? false
+            return row.state == .ended || row.host == .t3 && row.jumpTarget != nil || superseded ? nil : hook
         }
         let previous = records[row.id] ?? hook.flatMap { records[$0.rowID] }
         observations[row.id] = ReconcileObservation(row, hook: applied, previous: previous, pending: pendingHooks, now: now)

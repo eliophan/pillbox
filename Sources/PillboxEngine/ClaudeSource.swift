@@ -26,6 +26,8 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
         var at: Date
         /// The latest human prompt, when the turn is in flight.
         var promptAt: Date
+        /// The latest tool result after the prompt: the agent resumed after a permission or tool wait.
+        var resumedAt: Date?
     }
 
     private let lock = NSLock()
@@ -93,6 +95,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             sourceMarker: parsed.entrypoint, sourceSessionID: file.sourceID, sourceCwd: parsed.cwd
         )
         session.sourceStartedAt = parsed.startedAt
+        session.turnEventAt = turn.working ? max(turn.promptAt, turn.resumedAt ?? turn.promptAt) : turn.at
         return session
     }
 
@@ -222,6 +225,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             var tail = Tail()
             var last: (working: Bool, at: Date)?
             var promptAt: Date?
+            var resumedAt: Date?
             for line in lines.reversed() {
                 guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
                 if tail.customTitle == nil, object["type"] as? String == "custom-title",
@@ -229,6 +233,9 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
                     tail.customTitle = title
                 }
                 if last == nil, let end = turnRecord(object, dates: dates) { last = end }
+                if promptAt == nil, resumedAt == nil, isToolResult(object) {
+                    resumedAt = dates.parse(object["timestamp"] as? String)
+                }
                 if promptAt == nil, humanPrompt(object) != nil || isInterrupt(object) {
                     promptAt = dates.parse(object["timestamp"] as? String)
                 }
@@ -236,7 +243,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             }
             // A finished turn needs no prompt time; a working turn that starts before the window grows it.
             if let last, promptAt != nil || !last.working || offset == 0 || window >= tailLimit {
-                tail.turn = Turn(working: last.working, at: last.at, promptAt: promptAt ?? last.at)
+                tail.turn = Turn(working: last.working, at: last.at, promptAt: promptAt ?? last.at, resumedAt: resumedAt)
                 return tail
             }
             if offset == 0 || window >= tailLimit { return tail }
@@ -258,6 +265,14 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
         if isInterrupt(object) { return (working: false, at: at) }
         if let text = message["content"] as? String, text.hasPrefix("<") { return nil } // local command output
         return (working: true, at: at)
+    }
+
+    /// A main-thread user record carrying a tool result, which the agent only receives after it resumes.
+    private static func isToolResult(_ object: [String: Any]) -> Bool {
+        guard object["type"] as? String == "user", object["isSidechain"] as? Bool != true,
+              let message = object["message"] as? [String: Any], let content = message["content"] as? [[String: Any]]
+        else { return false }
+        return content.contains { $0["type"] as? String == "tool_result" }
     }
 
     private static func isInterrupt(_ object: [String: Any]) -> Bool {

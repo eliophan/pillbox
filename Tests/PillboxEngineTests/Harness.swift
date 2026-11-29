@@ -135,6 +135,27 @@ enum Rollout {
         json(["timestamp": iso(at), "type": "event_msg", "payload": ["type": "token_count", "info": NSNull()] as [String: Any]])
     }
 
+    static func functionCall(at: Date) -> String {
+        json([
+            "timestamp": iso(at), "type": "response_item",
+            "payload": [
+                "type": "function_call", "name": "exec_command", "call_id": "call_01",
+                "arguments": "{\"cmd\":\"ls\"}", "status": "completed",
+            ] as [String: Any],
+        ])
+    }
+
+    /// The output record Codex writes once a call has run; `custom` selects the custom tool variant.
+    static func toolOutput(at: Date, custom: Bool = false) -> String {
+        json([
+            "timestamp": iso(at), "type": "response_item",
+            "payload": [
+                "type": custom ? "custom_tool_call_output" : "function_call_output", "call_id": "call_01",
+                "output": [["type": "input_text", "text": "ok"]],
+            ] as [String: Any],
+        ])
+    }
+
     static func userMessage(_ text: String, at: Date) -> String {
         json([
             "timestamp": iso(at), "type": "response_item",
