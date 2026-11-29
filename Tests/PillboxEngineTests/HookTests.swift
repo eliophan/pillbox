@@ -5,6 +5,40 @@ import Testing
 
 @Suite("Hook events")
 struct HookTests {
+    @Test func oversizedApprovalWithUnresolvedPIDKeepsLiveBinding() throws {
+        let h = Harness()
+        let id = "01a226ef-0c48-7c13-b969-6cdb74e5c4b3"
+        let cwd = "/" + String(repeating: String(repeating: "p", count: 48) + "/", count: 40) + "atlas"
+        h.writeRollout(id: id, cwd: cwd, lines: [Rollout.taskStarted(at: h.now)])
+        h.processes = [RunningProcess(pid: 42, name: "codex", cwd: cwd, startedAt: h.now)]
+        let engine = h.engine()
+        let working = try #require(engine.refresh().sessions.first)
+        try #require(working.sourceSessionID == id)
+        try #require(working.state == .working && working.terminalPID == 42)
+
+        let path = "/tmp/pb-\(UUID().uuidString).sock"
+        let received = expectationBox()
+        let listener = try #require(HookSocket.listen(path: path) { event in
+            engine.ingest(event)
+            received.set(event)
+        })
+        defer { listener.cancel() }
+        h.advance(1)
+        HookSocket.send(HookEvent(version: 1, event: "approval", sessionId: id, cwd: cwd,
+                                  source: "codex", title: nil, pid: 43), path: path)
+        try #require(received.semaphore.wait(timeout: .now() + 1) == .success)
+        let event = try #require(received.event)
+        #expect(event.cwd.isEmpty && event.pid == 43)
+
+        for refresh in 1...3 {
+            let rows = engine.refresh().sessions
+            #expect(rows.count == 1)
+            let approval = try #require(rows.first { $0.id == working.id })
+            #expect(approval.state == .needsYou(.approval), "Refresh \(refresh)")
+            #expect(approval.terminalPID == 42, "Refresh \(refresh)")
+        }
+    }
+
     @Test func genericHookWithoutPidEndsAfterInactivity() throws {
         let h = Harness()
         let engine = Engine(sources: [], environment: h.environment)
