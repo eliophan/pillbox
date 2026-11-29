@@ -59,8 +59,10 @@ public final class T3Connection: AgentSource, @unchecked Sendable {
                 let ticket = try await T3Stream.ticket(base: base, grant: grant, transport: transport)
                 let socket = T3URLSocket(url: try T3Stream.socketURL(base: base, ticket: ticket))
                 do {
-                    try await T3Stream.consume(socket: socket, shell: &reducer) { [weak self] shell in
-                        guard !Task.isCancelled, shell.sequence != nil else { return }
+                    try await T3Stream.consume(socket: socket, shell: &reducer, onDisconnect: { [weak self] in
+                        self?.lock.withLock { if self?.generation == generation { self?.connected = false } }
+                    }) { [weak self] shell in
+                        guard !Task.isCancelled, shell.lastFrameWasSnapshot || (self?.lock.withLock { self?.connected } ?? false) == true else { return }
                         self?.lock.withLock {
                             guard self?.generation == generation else { return }
                             self?.shell = shell; self?.environmentID = id; self?.connected = true

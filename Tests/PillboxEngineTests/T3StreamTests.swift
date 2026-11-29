@@ -34,3 +34,11 @@ private actor FakeSocket: T3Socket {
     do { try await T3Stream.consume(socket: next, shell: &shell) } catch {}
     #expect(await next.sent.first?.contains(#""afterSequence":7"#) == true)
 }
+
+@Test func exitFrameReportsDisconnectAfterSnapshot() async throws {
+    let socket = FakeSocket([#"{"_tag":"Chunk","requestId":0,"values":[{"kind":"snapshot","snapshot":{"schemaVersion":1,"snapshotSequence":7,"projects":[],"threads":[]}}]}"#, #"{"_tag":"Exit","requestId":0,"exit":{"_tag":"Success"}}"#])
+    var shell = T3Shell()
+    var connected = false
+    try await T3Stream.consume(socket: socket, shell: &shell, onDisconnect: { connected = false }, onUpdate: { _ in connected = true })
+    #expect(!connected)
+}

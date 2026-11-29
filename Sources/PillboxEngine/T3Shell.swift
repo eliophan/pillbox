@@ -3,14 +3,17 @@ import Foundation
 /// Reduces T3 shell RPC frames without exposing the transport to the engine.
 struct T3Shell {
     private(set) var sequence: Int?
+    private(set) var lastFrameWasSnapshot = false
     private var projects: [String: Project] = [:]
     private var threads: [String: Thread] = [:]
 
     mutating func apply(_ frame: String) throws {
+        lastFrameWasSnapshot = false
         let envelope = try JSONDecoder().decode(Envelope.self, from: Data(frame.utf8))
         guard envelope.tag == "Chunk", envelope.requestId == 0, let values = envelope.values else { return }
         for item in values {
             if item.kind == "snapshot", let snapshot = item.snapshot, snapshot.schemaVersion == 1 {
+                lastFrameWasSnapshot = true
                 projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
                 threads = Dictionary(snapshot.threads.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
                 sequence = snapshot.snapshotSequence
