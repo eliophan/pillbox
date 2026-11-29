@@ -5,7 +5,7 @@ import PillboxEngine
 func readPayload() -> Data? {
     let fd = STDIN_FILENO
     guard fcntl(fd, F_SETFL, O_NONBLOCK) != -1 else { return nil }
-    let deadline = DispatchTime.now().uptimeNanoseconds + 100_000_000
+    let deadline = DispatchTime.now().uptimeNanoseconds + 60_000_000
     var data = Data()
     var buffer = [UInt8](repeating: 0, count: 4096)
     while data.count <= 65_536 {
