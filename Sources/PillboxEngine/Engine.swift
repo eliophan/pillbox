@@ -101,7 +101,7 @@ public final class Engine: @unchecked Sendable {
     private let lock = NSLock()
     private let refreshLock = NSLock()
     private var policy = PresentationPolicy()
-    private var records: [String: SessionRecord] = [:]
+    private var reconciliation = SessionReconciliation()
     private var acknowledged: [String: Date] = [:]
     private var currentDone: [String: Date] = [:]
     private var pendingHooks: [SourceSessionIdentity: HookObservation] = [:]
@@ -118,11 +118,11 @@ public final class Engine: @unchecked Sendable {
         var pairing: [Product] = []
         let processes = environment.processes()
         let processSnapshot = SessionProcesses(processes)
-        let previous = lock.withLock { records }
+        let previous = lock.withLock { reconciliation }
         var refreshEnvironment = environment
         refreshEnvironment.now = { now }
         refreshEnvironment.processes = { processes }
-        refreshEnvironment.boundLiveSessionIDs = Set(previous.values.compactMap { record in
+        refreshEnvironment.boundLiveSessionIDs = Set(previous.records.values.compactMap { record in
             guard let process = record.boundProcess, processSnapshot.liveBinding(for: process) != nil else { return nil }
             return record.observation.id
         })
@@ -147,15 +147,15 @@ public final class Engine: @unchecked Sendable {
             return hooks
         }
         var next = reconcile(previous, sourceObservations: raw, hooks: hooks, processSnapshot: processSnapshot, now: now)
-        processSnapshot.recoverUnboundSessions(in: &next, previous: previous, from: olderFiles, now: now)
+        processSnapshot.recoverUnboundSessions(in: &next, from: olderFiles, now: now)
 
         lock.lock()
         defer { lock.unlock() }
-        records = next
+        reconciliation = next
         acknowledged = acknowledged.filter { id, changed in
-            next[id]?.phase == .done && next[id]?.observation.changed == changed
+            next.records[id]?.phase == .done && next.records[id]?.observation.changed == changed
         }
-        let visible = next.values.map(\.session)
+        let visible = next.records.values.map(\.session)
             .filter { acknowledged[$0.id] == nil }
             .sorted(by: Self.order)
         currentDone = Dictionary(visible.filter { $0.state == .done }.map { ($0.id, $0.changed) }, uniquingKeysWith: { _, last in last })

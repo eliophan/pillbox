@@ -82,7 +82,7 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
             changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
-            lastFileActivity: min(file.modified, now),
+            lastFileActivity: file.modified,
             sourceMarker: parsed.originator, sourceSessionID: file.sourceID, sourceCwd: parsed.cwd
         )
         session.sourceStartedAt = parsed.startedAt

@@ -92,4 +92,30 @@ struct SessionReconciliationTests {
         h.advance(1)
         #expect(engine.refresh().sessions.isEmpty)
     }
+
+    @Test(arguments: [0, 3 * 24 * 3600])
+    func evictedFileCannotBindToAReplacementProcessUntilModified(age: Int) throws {
+        let h = Harness()
+        let cwd = "/Users/dev/atlas"
+        let start = h.now.addingTimeInterval(-Double(age))
+        let rollout = h.writeRollout(at: start, lines: [Rollout.taskStarted(at: start)])
+        h.processes = [RunningProcess(pid: 42, name: "codex", cwd: cwd, startedAt: start)]
+        let engine = h.engine()
+        let first = try #require(engine.refresh().sessions.first)
+        #expect(first.state == .working && first.terminalPID == 42)
+
+        h.advance(1)
+        h.processes = []
+        let ended = try #require(engine.refresh().sessions.first)
+        #expect(ended.id == first.id && ended.state == .ended)
+        h.advance(Engine.hideEndedAfter)
+        #expect(engine.refresh().sessions.isEmpty)
+
+        h.processes = [RunningProcess(pid: 43, name: "codex", cwd: cwd, startedAt: h.now)]
+        #expect(engine.refresh().sessions.isEmpty)
+        h.advance(1)
+        h.append([Rollout.taskStarted(at: h.now)], to: rollout)
+        let resumed = try #require(engine.refresh().sessions.first)
+        #expect(resumed.id == first.id && resumed.state == .working && resumed.terminalPID == 43)
+    }
 }
