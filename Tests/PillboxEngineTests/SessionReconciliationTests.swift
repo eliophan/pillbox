@@ -232,4 +232,49 @@ struct SessionReconciliationTests {
             #expect(resumed.terminalPID == (processVisible ? 43 : nil))
         }
     }
+
+    @Test func reopenedApprovalWaitsForAnUnclaimedProcess() throws {
+        let h = Harness()
+        let resumed = Transcript()
+        h.writeTranscript(lines: [resumed.prompt("Start", at: h.now)])
+        h.processes = [RunningProcess(pid: 41, name: "claude", cwd: resumed.cwd, startedAt: h.now)]
+        let engine = h.claudeEngine()
+        #expect(engine.refresh().sessions.first?.terminalPID == 41)
+
+        h.advance(1)
+        h.processes = []
+        #expect(engine.refresh().sessions.first?.state == .ended)
+        h.advance(Engine.hideEndedAfter)
+        #expect(engine.refresh().sessions.isEmpty)
+
+        let live = Transcript(sessionId: "1a1d0c1e-2b4f-4c55-9a51-0e3b7f6d9c01")
+        let liveStart = h.now.addingTimeInterval(-120)
+        h.writeTranscript(id: live.sessionId, at: liveStart, lines: [live.prompt("Keep working", at: liveStart)])
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: live.cwd, startedAt: h.now)]
+        let initial = try #require(engine.refresh().sessions.first)
+        #expect(initial.sourceSessionID == live.sessionId)
+        #expect(initial.state == .working && initial.terminalPID == 42)
+
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "session_id": resumed.sessionId, "cwd": resumed.cwd, "hook_event_name": "PermissionRequest",
+        ])
+        engine.ingest(try #require(HookEvent.from(payload: payload, source: "claude")))
+
+        for refresh in 0...5 {
+            let rows = engine.refresh().sessions
+            #expect(rows.count == 2, "Refresh \(refresh)")
+            let working = try #require(rows.first { $0.sourceSessionID == live.sessionId })
+            let approval = try #require(rows.first { $0.sourceSessionID == resumed.sessionId })
+            #expect(working.state == .working && working.terminalPID == 42, "Refresh \(refresh)")
+            #expect(approval.state == .needsYou(.approval) && approval.terminalPID == nil, "Refresh \(refresh)")
+        }
+
+        h.advance(1)
+        h.processes.append(RunningProcess(pid: 43, name: "claude", cwd: resumed.cwd, startedAt: h.now))
+        let rows = engine.refresh().sessions
+        let working = try #require(rows.first { $0.sourceSessionID == live.sessionId })
+        let approval = try #require(rows.first { $0.sourceSessionID == resumed.sessionId })
+        #expect(working.state == .working && working.terminalPID == 42)
+        #expect(approval.state == .needsYou(.approval) && approval.terminalPID == 43)
+    }
 }

@@ -226,11 +226,10 @@ struct HookExecutableTests {
             received.set(event)
         })
         defer { listener.cancel() }
-        var input: [String: Any] = [
+        let input: [String: Any] = [
             "session_id": "abc", "cwd": cwd, "hook_event_name": "PermissionRequest",
-            "title": "a" + String(repeating: "\u{301}", count: 1500),
+            "title": String(repeating: "🐈‍⬛", count: 200), "pid": 42,
         ]
-        if usesSessionIDOnly { input["pid"] = 42 }
         let payload = try JSONSerialization.data(withJSONObject: input)
         let (status, _) = try runHook(socketPath: path, payload: payload)
         #expect(status == 0)
@@ -240,7 +239,7 @@ struct HookExecutableTests {
         #expect(event.sessionId == "abc")
         #expect(event.cwd == (usesSessionIDOnly ? "" : cwd))
         #expect(event.title == nil)
-        #expect(event.pid == nil)
+        #expect(event.pid == 42)
 
         let row = try #require(engine.refresh().sessions.first)
         #expect(row.state == .needsYou(.approval))
