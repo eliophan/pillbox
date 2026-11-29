@@ -164,7 +164,7 @@ private struct SessionRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(session.project).font(.system(size: 12)).foregroundStyle(.secondary)
-                if let tag = hostTag { Text(tag).font(.system(size: 10)).foregroundStyle(.tertiary) }
+                if let tag = session.host.label { Text(tag).font(.system(size: 10)).foregroundStyle(.tertiary) }
                 Spacer()
                 if let status { StatusIcon(status: status, size: 11) }
                 Text(statusText(status))
@@ -195,13 +195,7 @@ private struct SessionRow: View {
         }
     }
 
-    private var hostTag: String? {
-        switch session.host {
-        case .terminal: String(localized: "Terminal", bundle: .module)
-        case .app: String(localized: "App", bundle: .module)
-        case .t3: nil
-        }
-    }
+
 
     private func statusText(_ status: Status?) -> String {
         switch status {

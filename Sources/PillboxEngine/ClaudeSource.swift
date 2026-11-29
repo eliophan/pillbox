@@ -28,14 +28,8 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
         var promptAt: Date
     }
 
-    private struct CacheEntry {
-        var modified: Date
-        var size: Int
-        var parsed: Parsed?
-    }
-
     private let lock = NSLock()
-    private var cache: [String: CacheEntry] = [:]
+    private var cache = FileCache<Parsed>()
 
     public init() {}
 
@@ -51,17 +45,13 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
         var raw: [AgentSession] = []
         for file in found {
             live.insert(file.path)
-            let parsed: Parsed?
-            if let hit = cache[file.path], hit.modified == file.modified, hit.size == file.size {
-                parsed = hit.parsed
-            } else {
-                parsed = Self.parse(url: URL(fileURLWithPath: file.path))
-                cache[file.path] = CacheEntry(modified: file.modified, size: file.size, parsed: parsed)
+            let parsed = cache.value(path: file.path, modified: file.modified, size: file.size) {
+                Self.parse(url: URL(fileURLWithPath: file.path))
             }
             guard let parsed, let turn = parsed.turn, file.modified >= cutoff || liveCwds.contains(parsed.cwd) else { continue }
             raw.append(Self.session(from: parsed, turn: turn, file: file, now: now))
         }
-        cache = cache.filter { live.contains($0.key) }
+        cache.retain(live)
         return raw
     }
 

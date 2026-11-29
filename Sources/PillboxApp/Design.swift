@@ -169,3 +169,13 @@ enum Elapsed {
         }
     }
 }
+
+extension PillboxEngine.Host {
+    var label: String? {
+        switch self {
+        case .terminal: String(localized: "Terminal", bundle: .module)
+        case .app: String(localized: "App", bundle: .module)
+        case .t3: nil
+        }
+    }
+}
