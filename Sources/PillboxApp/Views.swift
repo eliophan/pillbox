@@ -1,0 +1,155 @@
+import AppKit
+import PillboxEngine
+import SwiftUI
+
+@MainActor
+final class SnapshotModel: ObservableObject {
+    @Published var snapshot = Snapshot.empty
+}
+
+// MARK: - Pill
+
+/// 24pt capsule matching the system Live Activity capsule.
+struct PillView: View {
+    @ObservedObject var model: SnapshotModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            switch model.snapshot.pill {
+            case .idle:
+                Image(systemName: "moon.zzz").font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+            case .working(let count, let products) where products.count == 1:
+                ProductLogo(product: products[0], size: 16)
+                StatusIcon(status: .working, size: 11)
+                Text("\(count) working").monospacedDigit()
+            case .working(let count, let products):
+                LogoStack(products: products, size: 16)
+                StatusIcon(status: .working, size: 11)
+                Text("\(count)").monospacedDigit()
+            case .needsYou(let session, let more):
+                let status = Status(session.state) ?? .approval
+                ProductLogo(product: session.product, size: 16)
+                StatusIcon(status: status, size: 11)
+                Text(status.label)
+                if more > 0 { Text("+\(more)").foregroundStyle(.white.opacity(0.6)) }
+            }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(Capsule().fill(Color(red: 0.06, green: 0.06, blue: 0.09).opacity(0.62)))
+        .fixedSize()
+    }
+}
+
+// MARK: - Panel
+
+struct ListPanel: View {
+    @ObservedObject var model: SnapshotModel
+
+    var body: some View {
+        let snapshot = model.snapshot
+        let groups = Product.allCases.filter { product in snapshot.sessions.contains { $0.product == product } }
+        VStack(alignment: .leading, spacing: 0) {
+            if groups.isEmpty {
+                Text("No agents running")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, 24)
+            }
+            ForEach(Array(groups.enumerated()), id: \.element) { index, product in
+                if index > 0 { Divider().overlay(.white.opacity(0.08)).padding(.horizontal, 12).padding(.top, 6) }
+                let items = snapshot.sessions.filter { $0.product == product }
+                GroupHeader(product: product, items: items)
+                ForEach(items) { SessionRow(session: $0, now: snapshot.generatedAt) }
+            }
+            Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
+            HStack {
+                Spacer()
+                Menu {
+                    Button("Quit Pillbox") { NSApp.terminate(nil) }
+                } label: {
+                    Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+        }
+        .padding(.top, 4)
+        .frame(width: 340)
+        .glass(16)
+        .environment(\.colorScheme, .dark)
+        .padding(10) // room for the window shadow
+    }
+}
+
+private struct GroupHeader: View {
+    let product: Product
+    let items: [AgentSession]
+
+    var body: some View {
+        let active = items.filter { $0.state == .working || $0.state.isNeedsYou }.count
+        HStack(spacing: 6) {
+            ProductLogo(product: product, size: 14)
+            Text(product.displayName.uppercased())
+                .font(.system(size: 10, weight: .semibold)).tracking(0.4).foregroundStyle(.secondary)
+            Spacer()
+            if active > 0 { Text("\(active) active").font(.system(size: 10)).foregroundStyle(.tertiary) }
+        }
+        .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
+    }
+}
+
+private struct SessionRow: View {
+    let session: AgentSession
+    let now: Date
+    @State private var hover = false
+
+    var body: some View {
+        let status = Status(session.state)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(session.project).font(.system(size: 12)).foregroundStyle(.secondary)
+                if let tag = hostTag { Text(tag).font(.system(size: 10)).foregroundStyle(.tertiary) }
+                Spacer()
+                if let status { StatusIcon(status: status, size: 11) }
+                Text(statusText(status))
+                    .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(status?.color ?? .secondary)
+            }
+            Text(session.title)
+                .font(.system(size: 13, weight: session.state == .working ? .semibold : .regular))
+                .foregroundStyle(session.state == .working ? .primary : .secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(hover ? Color.white.opacity(0.07) : .clear)
+                .padding(.horizontal, 4)
+        )
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+    }
+
+    private var hostTag: String? {
+        switch session.host {
+        case .terminal: "Terminal"
+        case .app: "App"
+        case .t3: nil
+        }
+    }
+
+    private func statusText(_ status: Status?) -> String {
+        switch status {
+        case .working?: "Working \(Elapsed.text(from: session.started, to: now))"
+        case .done?: "Done · \(Elapsed.text(from: session.changed, to: now))"
+        case .some(let status): status.label
+        case nil: "Ended"
+        }
+    }
+}
+
+private extension SessionState {
+    var isNeedsYou: Bool { if case .needsYou = self { true } else { false } }
+}

@@ -1,0 +1,130 @@
+import AppKit
+import PillboxEngine
+import SwiftUI
+
+/// Lets clicks fall through to the status bar button underneath.
+private final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private final class FloatingPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Accessibility identifiers that verification drives.
+enum AccessibilityID {
+    static let pill = "pillbox.pill"
+    static let panel = "pillbox.panel"
+}
+
+/// Draws snapshots as an `NSStatusItem` capsule plus a non-activating `NSPanel` list.
+@MainActor
+final class StatusItemPresenter: Presenter {
+    private let model = SnapshotModel()
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let pillHost: PassthroughHostingView<PillView>
+    private let panel: FloatingPanel
+    private let panelHost: NSHostingView<ListPanel>
+    private var clickMonitor: Any?
+
+    init() {
+        pillHost = PassthroughHostingView(rootView: PillView(model: model))
+        panelHost = NSHostingView(rootView: ListPanel(model: model))
+        panelHost.sizingOptions = [.intrinsicContentSize]
+
+        panel = FloatingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.contentView = panelHost
+        panel.setAccessibilityIdentifier(AccessibilityID.panel)
+        panel.setAccessibilityLabel("Pillbox sessions")
+
+        guard let button = item.button else { return }
+        button.target = self
+        button.action = #selector(pillClicked)
+        button.addSubview(pillHost)
+        button.setAccessibilityIdentifier(AccessibilityID.pill)
+        layoutPill()
+    }
+
+    func present(_ snapshot: Snapshot) {
+        model.snapshot = snapshot
+        button?.setAccessibilityLabel(Self.summary(snapshot.pill))
+        // SwiftUI sizes itself on the next layout pass; measure after it.
+        DispatchQueue.main.async { [weak self] in
+            self?.layoutPill()
+            if self?.panel.isVisible == true { self?.positionPanel() }
+        }
+    }
+
+    func showPanel() {
+        guard !panel.isVisible else { return }
+        positionPanel()
+        panel.orderFrontRegardless()
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hidePanel() }
+        }
+    }
+
+    func hidePanel() {
+        panel.orderOut(nil)
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+    }
+
+    /// Renders the pill and panel views to PNGs and records window frames. Works without a visible
+    /// screen (locked session, CI), so verification does not depend on `screencapture`.
+    func writeSnapshots(to directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (name, view) in [("pill", pillHost as NSView), ("panel", panelHost as NSView)] {
+            view.layoutSubtreeIfNeeded()
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("\(name).png"))
+        }
+        let frames = """
+        pill button window: \(String(describing: button?.window?.frame))
+        pill accessibility id: \(button?.accessibilityIdentifier() ?? "nil")
+        panel frame: \(panel.frame) visible: \(panel.isVisible)
+        panel accessibility id: \(panel.accessibilityIdentifier())
+        """
+        try frames.write(to: directory.appendingPathComponent("frames.txt"), atomically: true, encoding: .utf8)
+    }
+
+    // MARK: Private
+
+    private var button: NSStatusBarButton? { item.button }
+
+    @objc private func pillClicked() {
+        panel.isVisible ? hidePanel() : showPanel()
+    }
+
+    private func layoutPill() {
+        guard let button else { return }
+        let size = pillHost.fittingSize
+        item.length = size.width + 4
+        pillHost.frame = NSRect(x: 2, y: (button.bounds.height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    private func positionPanel() {
+        guard let window = button?.window else { return }
+        let size = panelHost.fittingSize
+        var frame = NSRect(x: window.frame.midX - size.width / 2, y: window.frame.minY - size.height - 2, width: size.width, height: size.height)
+        if let screen = window.screen {
+            frame.origin.x = min(max(frame.minX, screen.frame.minX + 8), screen.frame.maxX - size.width - 8)
+        }
+        panel.setFrame(frame, display: true)
+    }
+
+    private static func summary(_ pill: PillState) -> String {
+        switch pill {
+        case .idle: "No agents working"
+        case .working(let count, _): "\(count) working"
+        case .needsYou(let session, let more): "\(session.product.displayName) needs you" + (more > 0 ? ", plus \(more) more" : "")
+        }
+    }
+}

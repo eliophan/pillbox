@@ -1,0 +1,15 @@
+{
+  "now": "2026-11-29T10:00:00Z",
+  "processes": [
+    {
+      "pid": 101,
+      "name": "codex",
+      "cwd": "/Users/dev/atlas"
+    },
+    {
+      "pid": 102,
+      "name": "codex",
+      "cwd": "/Users/dev/ledger"
+    }
+  ]
+}

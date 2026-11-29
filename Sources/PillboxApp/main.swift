@@ -1,0 +1,70 @@
+import AppKit
+import PillboxEngine
+
+/// Environment variables and flags that make the app launchable against fixtures.
+enum LaunchConfig {
+    /// Replaces the home directory as the root for agent data.
+    static let dataRootVariable = "PILLBOX_DATA_ROOT"
+    /// Opens the list panel at launch, for screenshots.
+    static let openPanelFlag = "--open-panel"
+    /// `--snapshot-dir=<dir>` renders the pill and panel to PNGs after launch, for headless checks.
+    static let snapshotDirPrefix = "--snapshot-dir="
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var presenter: StatusItemPresenter!
+    private var engine: Engine!
+    private var timer: Timer?
+    private let queue = DispatchQueue(label: "pillbox.engine")
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        engine = Engine(sources: [CodexSource()], environment: Self.environment())
+        presenter = StatusItemPresenter()
+
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        if let flag = CommandLine.arguments.first(where: { $0.hasPrefix(LaunchConfig.snapshotDirPrefix) }) {
+            let directory = URL(fileURLWithPath: String(flag.dropFirst(LaunchConfig.snapshotDirPrefix.count)))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [presenter] in
+                MainActor.assumeIsolated { try? presenter?.writeSnapshots(to: directory) }
+            }
+        }
+        if CommandLine.arguments.contains(LaunchConfig.openPanelFlag) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [presenter] in presenter?.showPanel() }
+        }
+    }
+
+    private func refresh() {
+        let engine = engine!
+        queue.async { [weak self] in
+            let snapshot = engine.refresh()
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.presenter.present(snapshot) } }
+        }
+    }
+
+    private static func environment() -> EngineEnvironment {
+        guard let path = ProcessInfo.processInfo.environment[LaunchConfig.dataRootVariable], !path.isEmpty else {
+            return EngineEnvironment(
+                dataRoot: FileManager.default.homeDirectoryForCurrentUser,
+                processes: { SystemProcesses.list() }
+            )
+        }
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        // A fixture tree pins the clock and process list; any other root reads live processes.
+        if FixtureTree.isFixture(root), let fixture = try? FixtureTree.load(from: root) {
+            return fixture.environment
+        }
+        return EngineEnvironment(dataRoot: root, processes: { SystemProcesses.list() })
+    }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.run()
+}

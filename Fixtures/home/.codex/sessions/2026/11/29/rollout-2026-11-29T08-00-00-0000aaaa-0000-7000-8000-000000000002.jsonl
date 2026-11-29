@@ -1,0 +1,4 @@
+{"timestamp":"2026-11-29T08:00:00.000Z","type":"session_meta","payload":{"id":"0000aaaa-0000-7000-8000-000000000002","session_id":"0000aaaa-0000-7000-8000-000000000002","timestamp":"2026-11-29T08:00:00.000Z","cwd":"/Users/dev/ledger","originator":"codex_cli_rs","cli_version":"0.170.0","source":"cli","model_provider":"openai","base_instructions":{"text":"You are Codex, a coding agent."}},"ordinal":0}
+{"timestamp":"2026-11-29T08:00:05.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add CSV export to the ledger report"}]}}
+{"timestamp":"2026-11-29T08:00:06.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1","started_at":1795940406,"model_context_window":258400,"collaboration_mode_kind":"default"}}
+{"timestamp":"2026-11-29T08:20:00.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":null,"completed_at":1795941600}}
