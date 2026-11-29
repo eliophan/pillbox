@@ -54,10 +54,11 @@ struct SessionRecord {
 
     let observation: AgentSession
     let phase: Phase
-    let boundProcess: RunningProcess?
+    let lastBoundProcess: RunningProcess?
     let lastActivity: Date
     let hook: HookObservation?
 
+    var boundProcess: RunningProcess? { phase.endedAt == nil ? lastBoundProcess : nil }
     var boundPid: Int32? { boundProcess?.pid }
 
     var session: AgentSession {
@@ -140,7 +141,7 @@ private struct ReconcileObservation {
 
     var tracksProcess: Bool {
         guard row.host == .terminal else { return false }
-        if hook?.event.pid != nil || previous?.boundPid != nil { return true }
+        if hook?.event.pid != nil || previous?.lastBoundProcess != nil { return true }
         guard row.sourceCwd != nil else { return false }
         return row.lastFileActivity != nil || (hook?.rowID == row.id && Provider(rawValue: row.product.rawValue) != nil)
     }
@@ -152,11 +153,14 @@ private struct ReconcileObservation {
 
     func record(binding: RunningProcess?, processes: SessionProcesses, now: Date) -> SessionRecord? {
         let endedAt: Date?
-        if let ended = previous?.phase.endedAt, !hasNewActivity {
-            endedAt = ended
-        } else if row.state == .ended || tracksProcess && binding == nil {
-            // For an unbound historical row, its activity anchors the hide window on rediscovery.
-            endedAt = previous?.boundPid == nil && previous?.phase.endedAt == nil ? min(lastActivity, now) : now
+        if row.state == .ended || tracksProcess && binding == nil {
+            if let ended = previous?.phase.endedAt, !hasNewActivity {
+                endedAt = ended
+            } else {
+                // For an unbound historical row, its activity anchors the hide window on rediscovery.
+                endedAt = previous?.lastBoundProcess == nil && previous?.phase.endedAt == nil
+                    ? min(lastActivity, now) : now
+            }
         } else if usesInactivity && !processes.hasT3Process(row) {
             let timeout = (row.lastFileActivity ?? lastActivity).addingTimeInterval(Engine.appInactivityEnd)
             endedAt = now >= timeout ? timeout : nil
@@ -166,10 +170,10 @@ private struct ReconcileObservation {
 
         if let endedAt {
             guard now.timeIntervalSince(endedAt) < Engine.hideEndedAfter else { return nil }
-            return SessionRecord(observation: row, phase: .ended(at: endedAt), boundProcess: nil,
+            return SessionRecord(observation: row, phase: .ended(at: endedAt), lastBoundProcess: previous?.lastBoundProcess,
                                  lastActivity: lastActivity, hook: hook)
         }
-        return SessionRecord(observation: row, phase: row.state == .done ? .done : .active, boundProcess: binding,
+        return SessionRecord(observation: row, phase: row.state == .done ? .done : .active, lastBoundProcess: binding,
                              lastActivity: lastActivity, hook: hook)
     }
 }
@@ -255,8 +259,11 @@ struct SessionProcesses {
     }
 
     func liveBinding(for previous: RunningProcess) -> RunningProcess? {
-        guard let process = byPID[previous.pid], process.name == previous.name,
-              !t3PIDs.contains(process.pid), process.startedAt == previous.startedAt else { return nil }
+        guard var process = byPID[previous.pid], process.name == previous.name, !t3PIDs.contains(process.pid),
+              process.startedAt == nil || previous.startedAt == nil || process.startedAt == previous.startedAt
+        else { return nil }
+        // A partial scan must not erase the known birth time used to detect PID reuse.
+        process.startedAt = process.startedAt ?? previous.startedAt
         return process
     }
 
@@ -265,13 +272,13 @@ struct SessionProcesses {
         for observation in observations where observation.tracksProcess && observation.row.state != .ended {
             let row = observation.row
             let hook = observation.hook
-            if observation.previous?.phase.endedAt != nil && !observation.hasNewActivity { continue }
 
-            let previous = observation.previous?.boundProcess
+            let previous = observation.previous?.lastBoundProcess
             let remembered = previous.flatMap(liveBinding(for:))
             let candidates: [RunningProcess]
             if let hook, let pid = hook.event.pid {
-                if let process = byPID[pid], process.name == row.product.rawValue, !t3PIDs.contains(pid),
+                let reported = remembered?.pid == pid ? remembered : byPID[pid]
+                if let process = reported, process.name == row.product.rawValue, !t3PIDs.contains(pid),
                    process.startedAt.map({ $0 <= hook.received }) ?? true {
                     candidates = [process]
                 } else {
@@ -280,12 +287,12 @@ struct SessionProcesses {
             } else if previous != nil && remembered == nil && !observation.hasNewActivity {
                 candidates = []
             } else {
-                let matching = row.sourceCwd.map { byLocation[Location(source: row.product.rawValue, cwd: $0), default: []] } ?? []
-                if let remembered, !matching.contains(where: { $0.pid == remembered.pid }) {
-                    candidates = matching + [remembered]
-                } else {
-                    candidates = matching
+                var matching = row.sourceCwd.map { byLocation[Location(source: row.product.rawValue, cwd: $0), default: []] } ?? []
+                if let remembered {
+                    matching.removeAll { $0.pid == remembered.pid }
+                    matching.append(remembered)
                 }
+                candidates = matching
             }
 
             for process in candidates {

@@ -26,10 +26,17 @@ struct SessionReconciliationTests {
         let older = try #require(rows.first { $0.id == initiallyBound.id })
         #expect(older.state == (twoProcesses ? .working : .ended))
         #expect(older.terminalPID == (twoProcesses ? 22 : nil))
+
+        if !twoProcesses {
+            h.processes.append(RunningProcess(pid: 22, name: "codex", cwd: cwd, startedAt: oldStart))
+            let rebound = engine.refresh().sessions.first { $0.id == initiallyBound.id }
+            #expect(rebound?.state == .working && rebound?.terminalPID == 22)
+        }
     }
 
-    @Test(arguments: [nil, "/tmp/changed"] as [String?])
-    func boundSessionEndsAfterCutoff(cwd: String?) throws {
+    @Test(arguments: [(nil, false, false), ("/tmp/changed", false, false), (nil, true, true)]
+        as [(String?, Bool, Bool)])
+    func boundSessionEndsAfterCutoff(cwd: String?, unreadableStart: Bool, reusedPID: Bool) throws {
         let h = Harness()
         let start = h.now
         h.writeRollout(lines: [Rollout.taskStarted(at: start)])
@@ -39,11 +46,14 @@ struct SessionReconciliationTests {
 
         h.advance(25 * 3600)
         h.processes[0].cwd = cwd
+        if unreadableStart { h.processes[0].startedAt = nil }
         let live = try #require(engine.refresh().sessions.first)
         #expect(live.state == .working && live.terminalPID == 42)
 
         h.advance(1)
-        h.processes = []
+        h.processes = reusedPID
+            ? [RunningProcess(pid: 42, name: "codex", cwd: "/Users/dev/atlas", startedAt: h.now)]
+            : []
         let endedAt = h.now
         let ended = try #require(engine.refresh().sessions.first)
         #expect(ended.id == live.id)
