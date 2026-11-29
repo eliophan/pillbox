@@ -165,6 +165,17 @@ struct AttributionTests {
     let row = try #require(engine.refresh().sessions.first)
     #expect(row.state == .working && row.terminalPID == 42)
 }
+@Test func boundProcessChangingDirectoryIsNotAssignedTwice() throws {
+    let h = Harness()
+    h.writeRollout(id: "old", lines: [Rollout.taskStarted(at: h.now)])
+    h.processes = [RunningProcess(pid: 42, name: "codex", cwd: "/Users/dev/atlas", startedAt: h.now)]
+    let engine = h.engine()
+    #expect(try #require(engine.refresh().sessions.first).terminalPID == 42)
+    h.writeRollout(id: "new", cwd: "/tmp/other", lines: [Rollout.taskStarted(at: h.now)])
+    h.processes = [RunningProcess(pid: 42, name: "codex", cwd: "/tmp/other", startedAt: h.now)]
+    let rows = engine.refresh().sessions
+    #expect(rows.filter { $0.state == .working }.count == 1)
+}
 private struct TimedSessionsSource: AgentSource {
     let now: Date
     func sessions(in environment: EngineEnvironment) -> [AgentSession] {

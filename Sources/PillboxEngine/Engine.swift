@@ -136,6 +136,7 @@ public final class Engine: @unchecked Sendable {
                   let cwd = session.sourceCwd else { continue }
             if !rawIDs.contains(id) { candidates.append(session) }
             if process.cwd != cwd {
+                attributedProcesses.removeAll { $0.pid == process.pid }
                 var remembered = process
                 remembered.cwd = cwd
                 attributedProcesses.append(remembered)
