@@ -65,7 +65,32 @@ public enum HookSocket {
     }
 
     public static func send(_ event: HookEvent, path: String = path) {
-        guard var addr = address(path), let data = try? JSONEncoder().encode(event) else { return }
+        let encoder = JSONEncoder()
+        func bounded(_ value: String, bytes: Int) -> String {
+            var result = ""
+            for character in value {
+                let candidate = result + String(character)
+                guard let data = try? encoder.encode(candidate), data.count <= bytes else { break }
+                result = candidate
+            }
+            return result
+        }
+        let id = bounded(event.sessionId, bytes: 256)
+        let cwd = bounded(event.cwd, bytes: 256)
+        let source = bounded(event.source, bytes: 256)
+        let name = bounded(event.event, bytes: 256)
+        var title = event.title
+        func encode(_ title: String?) -> Data? {
+            try? encoder.encode(HookEvent(version: event.version, event: name, sessionId: id,
+                cwd: cwd, source: source, title: title, pid: event.pid))
+        }
+        var data = encode(title)
+        while let current = data, current.count > 1800, var value = title, !value.isEmpty {
+            value.removeLast()
+            title = value.isEmpty ? nil : value
+            data = encode(title)
+        }
+        guard var addr = address(path), let data, data.count <= 1800 else { return }
         let fd = socket(AF_UNIX, SOCK_DGRAM, 0)
         guard fd >= 0 else { return }
         defer { close(fd) }
