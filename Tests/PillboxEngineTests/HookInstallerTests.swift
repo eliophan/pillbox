@@ -16,6 +16,13 @@ final class HookInstallerTests: XCTestCase {
         }
     }
 
+    func testInstallPreservesThirdPartyBlockBytes() throws {
+        let block = #"{ "matcher" : "*", "hooks" : [{ "type" : "command", "command" : "supermemory save" }] }"#
+        let original = "{\"hooks\":{\"Stop\":[\(block)]}}"
+        let installed = try HookInstaller.transform(original, source: .codex, action: .install, executable: "/tmp/pillbox-hook")
+        XCTAssertTrue(installed.contains(block))
+    }
+
     func testInvalidInputThrowsAndEmptyInputWorks() throws {
         XCTAssertThrowsError(try HookInstaller.transform("{broken", source: .codex, action: .install, executable: "/tmp/pillbox-hook"))
         let result = try HookInstaller.transform("", source: .codex, action: .install, executable: "/tmp/pillbox-hook")
