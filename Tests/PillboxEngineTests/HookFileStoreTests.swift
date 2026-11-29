@@ -3,6 +3,45 @@ import XCTest
 @testable import PillboxEngine
 
 final class HookFileStoreTests: XCTestCase {
+    func testPreviewRejectsSymlinkedOriginMarker() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: outside) }
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        try store.apply(store.preview(.install))
+        let marker = root.appendingPathComponent(".claude/settings.json.pillbox-origin")
+        try FileManager.default.removeItem(at: marker)
+        try "{}".write(to: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: marker, withDestinationURL: outside)
+        XCTAssertThrowsError(try store.preview(.uninstall))
+    }
+    func testHandCreatedEmptyFileSurvivesReinstallWithStaleMarker() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        try store.apply(store.preview(.install))
+        let file = root.appendingPathComponent(".claude/settings.json")
+        let marker = file.appendingPathExtension("pillbox-origin")
+        let stale = try Data(contentsOf: marker)
+        try store.apply(store.preview(.uninstall))
+        try Data().write(to: file)
+        try stale.write(to: marker)
+        try store.apply(store.preview(.install))
+        try store.apply(store.preview(.uninstall))
+        XCTAssertEqual(try Data(contentsOf: file), Data())
+    }
+
+    func testModifiedCreatedFileIsNotDeleted() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        try store.apply(store.preview(.install))
+        let file = root.appendingPathComponent(".claude/settings.json")
+        let contents = try String(contentsOf: file, encoding: .utf8)
+        try (contents + "\n").write(to: file, atomically: true, encoding: .utf8)
+        try store.apply(store.preview(.uninstall))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "\n")
+    }
     func testMissingFilesInstallAndUninstall() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

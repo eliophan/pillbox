@@ -175,6 +175,29 @@ struct HookExecutableTests {
         #expect(received.event?.sessionId == "abc")
         #expect(received.event?.state == .needsYou(.approval))
     }
+
+    @Test func deliversLongTitleTruncated() throws {
+        let path = "/tmp/pb-\(UUID().uuidString).sock"
+        let received = expectationBox()
+        let listener = try #require(HookSocket.listen(path: path) { received.set($0) })
+        defer { listener.cancel() }
+        let process = Process()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        process.executableURL = root.appendingPathComponent(".build/debug/pillbox-hook")
+        process.arguments = ["claude"]
+        var env = ProcessInfo.processInfo.environment
+        env["PILLBOX_HOOK_SOCKET"] = path
+        process.environment = env
+        let input = Pipe()
+        process.standardInput = input
+        try process.run()
+        input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: ["session_id": "abc", "cwd": "/tmp", "hook_event_name": "Stop", "title": String(repeating: "x", count: 3000)]))
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect(received.semaphore.wait(timeout: .now() + 1) == .success)
+        #expect(received.event?.title == String(repeating: "x", count: 200))
+    }
 }
 
 private final class expectationBox: @unchecked Sendable {

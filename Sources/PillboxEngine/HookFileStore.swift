@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 public struct HookFileStore {
     public struct Change {
@@ -11,7 +12,8 @@ public struct HookFileStore {
     }
     public enum StoreError: Error { case changedSincePreview, outsideRoot }
 
-    private struct Origin: Codable { let contents: String? }
+    private struct Origin: Codable { let sha256: String }
+    private func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
     private let root: URL
     private let executable: String
@@ -37,21 +39,33 @@ public struct HookFileStore {
         }
     }
 
+    private func read(_ url: URL) throws -> Data? {
+        try check(url)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        if fd < 0 {
+            if errno == ENOENT { return nil }
+            throw StoreError.outsideRoot
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        var base = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              fcntl(fd, F_GETPATH, &actual) == 0, realpath(root.path, &base) != nil else { throw StoreError.outsideRoot }
+        let path = String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        let rootPath = String(decoding: base.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        guard path.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/") else { throw StoreError.outsideRoot }
+        return try handle.readToEnd() ?? Data()
+    }
+
     public func preview(_ action: HookInstaller.Action) throws -> [Change] {
         try [(HookInstaller.Source.claude, ".claude/settings.json"), (.codex, ".codex/hooks.json")].map { source, path in
             let url = root.appendingPathComponent(path)
-            try check(url)
-            var statInfo = stat()
-            if lstat(url.path, &statInfo) == 0 && (statInfo.st_mode & S_IFMT) == S_IFLNK { throw StoreError.outsideRoot }
-            let existed = FileManager.default.fileExists(atPath: url.path)
-            let before = existed ? try String(contentsOf: url, encoding: .utf8) : ""
-            var after = try HookInstaller.transform(before, source: source, action: action, executable: executable)
-            let marker = url.appendingPathExtension("pillbox-origin")
-            if action == .uninstall, before != after, after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || after == "{}" {
-                if let data = try? Data(contentsOf: marker), let origin = try? JSONDecoder().decode(Origin.self, from: data) {
-                    after = origin.contents ?? ""
-                } else if after.isEmpty { after = "{}" }
-            }
+            let contents = try read(url)
+            _ = try read(url.appendingPathExtension("pillbox-origin"))
+            let existed = contents != nil
+            guard let before = String(data: contents ?? Data(), encoding: .utf8) else { throw HookInstaller.Error.invalidConfiguration }
+            let after = try HookInstaller.transform(before, source: source, action: action, executable: executable)
             return Change(url: url, before: before, after: after, existed: existed, action: action)
         }
     }
@@ -64,12 +78,11 @@ public struct HookFileStore {
         let manager = FileManager.default
         // Validate both files before changing either one.
         for change in changes {
-            try check(change.url)
-            let exists = manager.fileExists(atPath: change.url.path)
-            guard exists == change.existed else { throw StoreError.changedSincePreview }
-            if exists, try String(contentsOf: change.url, encoding: .utf8) != change.before { throw StoreError.changedSincePreview }
+            let contents = try read(change.url)
+            _ = try read(change.url.appendingPathExtension("pillbox-origin"))
+            guard (contents != nil) == change.existed, contents == (change.existed ? Data(change.before.utf8) : nil) else { throw StoreError.changedSincePreview }
         }
-        for change in changes where change.before != change.after {
+        for change in changes where change.before != change.after || (change.action == .install && change.existed) {
             try manager.createDirectory(at: change.url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let parent = change.url.deletingLastPathComponent()
             try check(parent.appendingPathComponent("placeholder"))
@@ -109,17 +122,23 @@ public struct HookFileStore {
                 let handle = FileHandle(fileDescriptor: markerFD, closeOnDealloc: true)
                 if let data = try handle.readToEnd() { origin = try? JSONDecoder().decode(Origin.self, from: data) }
             } else if errno != ENOENT { throw StoreError.outsideRoot }
-            if change.action == .install && (!change.existed || change.before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && origin == nil {
-                origin = Origin(contents: change.existed ? change.before : nil)
+            if change.action == .install && change.existed && markerFD >= 0 {
+                guard unlinkat(directory, markerName, 0) == 0 else { throw StoreError.outsideRoot }
+                origin = nil
+            }
+            if change.action == .install && !change.existed {
+                if markerFD >= 0 { guard unlinkat(directory, markerName, 0) == 0 else { throw StoreError.outsideRoot } }
+                origin = Origin(sha256: digest(Data(change.after.utf8)))
                 try writeNew(markerName, JSONEncoder().encode(origin))
             }
+            if change.before == change.after { continue }
             if change.existed {
                 try verifyDirectory()
                 let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
                 try writeNew(name + ".\(timestamp).\(UUID().uuidString).bak", Data(change.before.utf8))
             }
             try verifyDirectory()
-            if change.action == .uninstall && change.after.isEmpty && origin?.contents == nil && origin != nil {
+            if change.action == .uninstall && change.after.isEmpty && origin?.sha256 == digest(Data(change.before.utf8)) {
                 guard unlinkat(directory, name, 0) == 0 else { throw StoreError.outsideRoot }
             } else {
                 let temp = ".pillbox-\(UUID().uuidString).tmp"
