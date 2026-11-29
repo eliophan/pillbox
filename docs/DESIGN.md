@@ -33,17 +33,35 @@ Each source is an adapter conforming to one `AgentSource` interface that emits `
 
 ## UI
 
-- A pill in the menu bar (`NSStatusItem`). Clicking it opens a non-activating panel (`NSPanel`). Native macOS look: SF Symbols, system materials, Liquid Glass on macOS 26+.
-- Pill states:
-  - Normal: icon and count of active sessions, for example "⚡ 3".
-  - Needs you: orange, stays orange until handled.
-  - Done: "✓ Done" for about 4 seconds.
-- No system notifications. Instead the panel opens on its own:
-  - Needs you: about 8 seconds, then the pill stays orange.
+The visual design was settled by prototype. The reference build is on branch `prototype/menu-bar-ui` at `a8471bf`. Run it with `swift run --package-path Prototypes/MenuBarUI`.
+
+- **Products.** Sessions group by product, not by host. Order: Claude, T3 Code, Codex. Terminal and app sessions of Claude share the Claude group, and the same holds for Codex. Every T3 Code session is in the T3 Code group and shows a small provider logo (Claude or Codex).
+- **Logos.** Logos are the icons of the installed apps, looked up by bundle id: `com.anthropic.claudefordesktop`, `com.t3tools.t3code`, `com.openai.codex`. When an app is not installed, a glyph is used instead. Logos are circles and stay the same size whether one or several show. No ring and no status dot on a logo.
+- **Status vocabulary.** Colour lives on icons only, never on backgrounds, buttons, or rows. Icons are static SF Symbols with no animation.
+
+  | Status | Symbol | Colour |
+  |---|---|---|
+  | Working | `circle.dashed` | blue |
+  | Approval | `checkmark.shield` | amber |
+  | Input | `questionmark.bubble` | violet |
+  | Done | `checkmark.circle` | green |
+
+  Needs-you splits into Approval (a permission prompt) and Input (a question or elicitation).
+- **Pill.** An `NSStatusItem` hosting a capsule that matches the system Live Activity capsule: 24pt tall, translucent dark fill, 8pt horizontal insets, 16pt logos, 12pt semibold text.
+  - One product: logo, status icon, "3 working".
+  - Several products: overlapping logos in the shadcn avatar-group style (up to 3, then "+N"), status icon, total count.
+  - Needs you: the session's logo, then the Approval or Input icon and label, then "+N" when more than one waits. It stays until handled.
+  - Done: the session's logo, the Done icon, "Done", for about 4 seconds.
+- **List panel.** Clicking the pill opens a non-activating `NSPanel` about 340pt wide. It is a dark translucent card (Liquid Glass on macOS 26+) with a 16pt corner radius. Inside, a flat list:
+  - Each product group has a small header (logo, uppercase name, "N active") and a thin divider before the next group.
+  - Each row has two lines. Line one holds the project name, the host tag ("Terminal" or "App"; none for T3), the status icon, and the status label with elapsed time. Line two holds the session title, plus the provider logo for T3 rows.
+  - Needs-you sessions sort first. Rows highlight neutrally on hover. Agent output is never shown.
+  - The footer holds the "Get alerts when agents need you" action and a settings button.
+- **Event card.** No system notifications. When a session needs you or finishes, the panel opens on its own and shows one compact card. The card holds the product logo (with the provider logo for T3), the status icon and phrase ("Approval needed", "Waiting for your input", "Finished"), the title, the project and host, the elapsed time, and two neutral buttons: "Review" or "Open", and "Later".
+  - Needs you: about 8 seconds, then the pill keeps showing it.
   - Done: about 4 seconds.
-  - Simultaneous events are merged into one panel.
+  - Simultaneous events merge into one card.
   - It never takes focus. It does not open during Focus/Do Not Disturb or full screen apps; only the pill changes.
-- Each row: host icon with provider badge, project name, session title (T3 thread title, or first prompt), state, elapsed time. No agent output text.
 - Done sessions stay until clicked or the session ends. A session ends when its process exits. A desktop-app session has no process of its own, so it ends after 30 minutes without file activity. Ended sessions hide after 10 minutes. The pill counts only working and needs-you sessions.
 - Clicking a row jumps to the session: T3 via `t3code://threads/{environmentId}/{threadId}`, terminal sessions by activating the terminal app, Claude App and Codex App sessions by activating that app (or a deep link if one exists).
 - First launch: the list appears immediately, with a single hint row to enable alerts. No onboarding flow.
