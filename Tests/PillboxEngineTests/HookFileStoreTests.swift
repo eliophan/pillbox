@@ -56,6 +56,23 @@ final class HookFileStoreTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "{}")
     }
 
+    func testRejectsFinalSymlinkIntroducedAfterPreview() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("settings.json")
+        let target = root.appendingPathComponent("target")
+        try "{}".write(to: file, atomically: true, encoding: .utf8)
+        try "safe".write(to: target, atomically: true, encoding: .utf8)
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        let changes = try store.preview(.install)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+        XCTAssertThrowsError(try store.apply(changes))
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "safe")
+    }
+
     func testBackupRoundTripAndStalePreview() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -76,13 +76,16 @@ public struct HookFileStore {
             let directory = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
             guard directory >= 0 else { throw StoreError.outsideRoot }
             defer { close(directory) }
-            var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            guard fcntl(directory, F_GETPATH, &actual) == 0 else { throw StoreError.outsideRoot }
-            let resolvedParent = URL(fileURLWithPath: String(cString: actual))
-            var rootPath = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            guard realpath(root.path, &rootPath) != nil else { throw StoreError.outsideRoot }
-            let base = String(cString: rootPath)
-            guard resolvedParent.path == base || resolvedParent.path.hasPrefix(base + "/") else { throw StoreError.outsideRoot }
+            func verifyDirectory() throws {
+                try check(parent.appendingPathComponent("placeholder"))
+                var actual = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+                var rootPath = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+                guard fcntl(directory, F_GETPATH, &actual) == 0, realpath(root.path, &rootPath) != nil else { throw StoreError.outsideRoot }
+                let path = String(decoding: actual.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                let base = String(decoding: rootPath.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                guard path == base || path.hasPrefix(base + "/") else { throw StoreError.outsideRoot }
+            }
+            try verifyDirectory()
             let name = change.url.lastPathComponent
             let input = openat(directory, name, O_RDONLY | O_NOFOLLOW)
             if change.existed {
@@ -92,6 +95,7 @@ public struct HookFileStore {
             } else if input >= 0 { close(input); throw StoreError.changedSincePreview }
             else if errno != ENOENT { throw StoreError.outsideRoot }
             func writeNew(_ name: String, _ data: Data) throws {
+                try verifyDirectory()
                 let fd = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
                 guard fd >= 0 else { throw StoreError.outsideRoot }
                 let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -110,11 +114,11 @@ public struct HookFileStore {
                 try writeNew(markerName, JSONEncoder().encode(origin))
             }
             if change.existed {
-                try check(parent.appendingPathComponent("placeholder"))
+                try verifyDirectory()
                 let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
                 try writeNew(name + ".\(timestamp).\(UUID().uuidString).bak", Data(change.before.utf8))
             }
-            try check(parent.appendingPathComponent("placeholder"))
+            try verifyDirectory()
             if change.action == .uninstall && change.after.isEmpty && origin?.contents == nil && origin != nil {
                 guard unlinkat(directory, name, 0) == 0 else { throw StoreError.outsideRoot }
             } else {
