@@ -24,6 +24,7 @@ public struct EngineEnvironment: Sendable {
     /// Replaces the home directory: sources read `<dataRoot>/.codex`, `<dataRoot>/.claude`, and so on.
     public var dataRoot: URL
     public var processes: @Sendable () -> [RunningProcess]
+    var boundLiveSessionIDs: Set<String> = []
     public var now: @Sendable () -> Date
     /// True under Focus / Do Not Disturb or when a full screen app is frontmost. Only the pill changes then.
     public var suppressExpansion: @Sendable () -> Bool
@@ -116,8 +117,15 @@ public final class Engine: @unchecked Sendable {
         let now = environment.now()
         var pairing: [Product] = []
         let processes = environment.processes()
+        let processSnapshot = SessionProcesses(processes)
+        let previous = lock.withLock { records }
         var refreshEnvironment = environment
+        refreshEnvironment.now = { now }
         refreshEnvironment.processes = { processes }
+        refreshEnvironment.boundLiveSessionIDs = Set(previous.values.compactMap { record in
+            guard let process = record.boundProcess, processSnapshot.liveBinding(for: process) != nil else { return nil }
+            return record.observation.id
+        })
         let raw = sources
             .flatMap { source in
                 let sessions = source.sessions(in: refreshEnvironment)
@@ -125,12 +133,12 @@ public final class Engine: @unchecked Sendable {
                 return sessions
             }
         let suppressed = environment.suppressExpansion()
-        let (previous, hooks) = lock.withLock {
+        let hooks = lock.withLock {
             let hooks = pendingHooks
             pendingHooks.removeAll()
-            return (records, hooks)
+            return hooks
         }
-        let next = reconcile(previous, sourceObservations: raw, hooks: hooks, processSnapshot: processes, now: now)
+        let next = reconcile(previous, sourceObservations: raw, hooks: hooks, processSnapshot: processSnapshot, now: now)
 
         lock.lock()
         defer { lock.unlock() }

@@ -75,10 +75,9 @@ func reconcile(
     _ records: [String: SessionRecord],
     sourceObservations: [AgentSession],
     hooks pendingHooks: [SourceSessionIdentity: HookObservation],
-    processSnapshot: [RunningProcess],
+    processSnapshot processes: SessionProcesses,
     now: Date
 ) -> [String: SessionRecord] {
-    let processes = SessionProcesses(processSnapshot)
     let observedIDs = Set(sourceObservations.map(\.id))
     var rows = sourceObservations
     var hooks = pendingHooks
@@ -167,8 +166,6 @@ private struct ReconcileObservation {
 
         if let endedAt {
             guard now.timeIntervalSince(endedAt) < Engine.hideEndedAfter else { return nil }
-            if previous == nil, tracksProcess, let activity = row.lastFileActivity,
-               now.timeIntervalSince(activity) > 24 * 3600 { return nil }
             return SessionRecord(observation: row, phase: .ended(at: endedAt), boundProcess: nil,
                                  lastActivity: lastActivity, hook: hook)
         }
@@ -177,7 +174,7 @@ private struct ReconcileObservation {
     }
 }
 
-private struct SessionProcesses {
+struct SessionProcesses {
     private struct Location: Hashable {
         let source: String
         let cwd: String
@@ -257,7 +254,13 @@ private struct SessionProcesses {
         }
     }
 
-    func bind(_ observations: Dictionary<String, ReconcileObservation>.Values) -> [String: RunningProcess] {
+    func liveBinding(for previous: RunningProcess) -> RunningProcess? {
+        guard let process = byPID[previous.pid], process.name == previous.name,
+              !t3PIDs.contains(process.pid), process.startedAt == previous.startedAt else { return nil }
+        return process
+    }
+
+    fileprivate func bind(_ observations: Dictionary<String, ReconcileObservation>.Values) -> [String: RunningProcess] {
         var pairs: [Pair] = []
         for observation in observations where observation.tracksProcess && observation.row.state != .ended {
             let row = observation.row
@@ -265,11 +268,7 @@ private struct SessionProcesses {
             if observation.previous?.phase.endedAt != nil && !observation.hasNewActivity { continue }
 
             let previous = observation.previous?.boundProcess
-            let remembered = previous.flatMap { previous -> RunningProcess? in
-                guard let process = byPID[previous.pid], process.name == previous.name,
-                      !t3PIDs.contains(process.pid), process.startedAt == previous.startedAt else { return nil }
-                return process
-            }
+            let remembered = previous.flatMap(liveBinding(for:))
             let candidates: [RunningProcess]
             if let hook, let pid = hook.event.pid {
                 if let process = byPID[pid], process.name == row.product.rawValue, !t3PIDs.contains(pid),

@@ -9,7 +9,7 @@ import Foundation
 /// - Nothing infers "done" from silence, so a long tool call with no transcript writes stays working.
 /// - The engine uses the entrypoint and process snapshot to assign hosts and track liveness.
 public final class ClaudeSource: AgentSource, @unchecked Sendable {
-    /// Transcripts untouched for longer than this are not read at all.
+    /// Transcripts older than this are read only while bound to a live process.
     static let lookback: TimeInterval = 24 * 3600
 
     private struct Parsed {
@@ -35,9 +35,8 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
 
     public func sessions(in environment: EngineEnvironment) -> [AgentSession] {
         let now = environment.now()
-        let liveCwds = Set(environment.processes().filter { $0.name == "claude" }.compactMap(\.cwd))
         let cutoff = now.addingTimeInterval(-Self.lookback)
-        let found = transcriptFiles(under: environment.dataRoot, newerThan: liveCwds.isEmpty ? cutoff : .distantPast)
+        let found = transcriptFiles(under: environment.dataRoot, cutoff: cutoff, boundIDs: environment.boundLiveSessionIDs)
 
         lock.lock()
         defer { lock.unlock() }
@@ -48,7 +47,7 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
             let parsed = cache.value(path: file.path, modified: file.modified, size: file.size) {
                 Self.parse(url: URL(fileURLWithPath: file.path))
             }
-            guard let parsed, let turn = parsed.turn, file.modified >= cutoff || liveCwds.contains(parsed.cwd) else { continue }
+            guard let parsed, let turn = parsed.turn else { continue }
             raw.append(Self.session(from: parsed, turn: turn, file: file, now: now))
         }
         cache.retain(live)
@@ -60,7 +59,7 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
     private static func session(from parsed: Parsed, turn: Turn, file: TranscriptFile, now: Date) -> AgentSession {
         let project = URL(fileURLWithPath: parsed.cwd).lastPathComponent
         var session = AgentSession(
-            id: "claude:" + file.path,
+            id: file.sessionID,
             product: .claude,
             host: .terminal,
             project: project.isEmpty ? parsed.cwd : project,
@@ -83,9 +82,10 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
         var path: String
         var modified: Date
         var size: Int
+        var sessionID: String { "claude:" + path }
     }
 
-    private func transcriptFiles(under root: URL, newerThan cutoff: Date) -> [TranscriptFile] {
+    private func transcriptFiles(under root: URL, cutoff: Date, boundIDs: Set<String>) -> [TranscriptFile] {
         let projects = root.appendingPathComponent(".claude/projects", isDirectory: true)
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
         guard let directories = try? FileManager.default.contentsOfDirectory(
@@ -98,9 +98,10 @@ public final class ClaudeSource: AgentSource, @unchecked Sendable {
             ) else { continue }
             for url in entries where url.pathExtension == "jsonl" {
                 guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
-                      let modified = values.contentModificationDate, modified >= cutoff
+                      let modified = values.contentModificationDate
                 else { continue }
-                files.append(TranscriptFile(path: url.path, modified: modified, size: values.fileSize ?? 0))
+                let file = TranscriptFile(path: url.path, modified: modified, size: values.fileSize ?? 0)
+                if modified >= cutoff || boundIDs.contains(file.sessionID) { files.append(file) }
             }
         }
         return files
