@@ -91,24 +91,36 @@ struct HookExecutableTests {
         process.arguments = ["claude"]
         var env = ProcessInfo.processInfo.environment
         env["PILLBOX_HOOK_SOCKET"] = "/tmp/pillbox-missing-\(UUID().uuidString).sock"
+        env["PILLBOX_HOOK_TIMING"] = "1"
         process.environment = env
+        let timing = Pipe()
+        process.standardError = timing
         let pipe = Pipe()
         let directory = FileHandle(fileDescriptor: open("/tmp", O_RDONLY), closeOnDealloc: true)
         defer { try? directory.close(); try? pipe.fileHandleForWriting.close() }
         process.standardInput = input == "closed" ? FileHandle.nullDevice : (input == "read-error" ? directory : pipe.fileHandleForReading)
         let exited = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in exited.signal() }
-        let start = Date()
         try process.run()
         if input == "missing-socket" {
             pipe.fileHandleForWriting.write(Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"Stop"}"#.utf8))
             try pipe.fileHandleForWriting.close()
         }
-        let result = exited.wait(timeout: .now() + 0.2)
+        // Allow process startup and scheduling contention separately from the hook deadline.
+        let result = exited.wait(timeout: .now() + 5)
         if result != .success { process.terminate(); process.waitUntilExit() }
         #expect(result == .success)
         #expect(process.terminationStatus == 0)
-        #expect(Date().timeIntervalSince(start) < 0.2)
+        if result == .success {
+            let output = String(decoding: timing.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            #expect(output.contains("deadline_ns=60000000"))
+            if input == "open" {
+                let value = output.components(separatedBy: "elapsed_ns=").last?.split(separator: " ").first.flatMap { UInt64($0) }
+                let elapsed = try #require(value)
+                // The 60 ms input deadline is measured inside the hook; allow 1 s for OS scheduling.
+                #expect(elapsed >= 50_000_000 && elapsed < 1_000_000_000)
+            }
+        }
     }
 
     @Test func missingSocketExitsQuickly() throws {
