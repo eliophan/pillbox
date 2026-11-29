@@ -142,12 +142,18 @@ public final class Engine: @unchecked Sendable {
                 sessions[index].state = state
                 sessions[index].changed = received
             } else if let product = Product(rawValue: event.source) {
-                let row = AgentSession(
+                var row = AgentSession(
                     id: event.source + ":hook:" + event.sessionId, product: product, host: .terminal,
                     project: URL(fileURLWithPath: event.cwd).lastPathComponent,
                     title: event.title ?? product.displayName + " session", state: state, started: received, changed: received,
                     sourceSessionID: event.sessionId, sourceCwd: event.cwd
                 )
+                let live = processes.contains { process in
+                    guard process.name == event.source else { return false }
+                    return event.pid.map { process.pid == $0 } ?? (process.cwd == event.cwd)
+                }
+                if !live { row.state = .ended }
+                row.terminalPID = event.pid
                 sessions += Self.attribute([row], processes: processes, now: now)
             }
         }

@@ -105,3 +105,13 @@ private final class SlowSource: AgentSource, @unchecked Sendable {
     source.release.signal()
     #expect(result == .success)
 }
+
+@Test func hookOnlySessionEndsAndHidesWithoutProcess() throws {
+    let h = Harness()
+    let engine = Engine(sources: [], environment: h.environment)
+    let event = try #require(HookEvent.from(payload: Data(#"{"session_id":"absent","cwd":"/tmp/project","hook_event_name":"PermissionRequest"}"#.utf8), source: "claude"))
+    engine.ingest(event)
+    #expect(engine.refresh().sessions.first?.state == .ended)
+    h.advance(601)
+    #expect(engine.refresh().sessions.isEmpty)
+}
