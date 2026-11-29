@@ -18,6 +18,22 @@ CREATE TABLE orchestration_v2_projection_threads (
 CREATE INDEX orchestration_v2_projection_threads_active_shell_idx
   ON orchestration_v2_projection_threads(updated_at, thread_id, project_id)
   WHERE deleted_at IS NULL AND archived_at IS NULL;
+CREATE TABLE orchestration_v2_projection_provider_threads (
+  provider_thread_id TEXT PRIMARY KEY,
+  thread_id TEXT,
+  owner_node_id TEXT,
+  provider TEXT NOT NULL,
+  provider_session_id TEXT,
+  status TEXT NOT NULL,
+  first_run_ordinal INTEGER,
+  last_run_ordinal INTEGER,
+  updated_at TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  driver TEXT,
+  provider_instance_id TEXT
+);
+CREATE INDEX orchestration_v2_projection_provider_threads_thread_idx
+  ON orchestration_v2_projection_provider_threads(thread_id);
 CREATE TABLE orchestration_v2_projection_runs (
   run_id TEXT PRIMARY KEY,
   thread_id TEXT NOT NULL,

@@ -14,16 +14,26 @@ struct AttributionTests {
         #expect(s.host == .t3)
         #expect(s.provider == .codex)
     }
-    @Test("a provider session and its T3 thread appear once")
-    func dedupe() {
+    @Test("the provider's native ID dedupes its T3 thread and preserves the T3 deep link", arguments: [Provider.claude, .codex])
+    func dedupe(provider: Provider) throws {
         let t = T3Harness()
         let id = "01a226ef-0c48-7c13-b969-6cdb74e5c4b3"
-        t.thread("thread", provider: "codex")
-        t.run("thread", status: "running", provider: "codex")
-        t.exec("UPDATE orchestration_v2_projection_threads SET active_provider_thread_id = '\(id)' WHERE thread_id = 'thread'")
-        t.harness.writeRollout(id: id, originator: "T3 Code", lines: [Rollout.taskStarted(at: t.harness.now)])
-        let engine = Engine(sources: [T3Source(), CodexSource()], environment: t.harness.environment)
-        #expect(engine.refresh().sessions.map(\.id) == ["t3:thread"])
+        let driver = provider == .claude ? "claudeAgent" : "codex"
+        t.thread("thread", provider: driver)
+        t.run("thread", status: "running", provider: driver)
+        t.bind("thread", driver: driver, nativeID: id)
+        if provider == .claude {
+            let transcript = Transcript(entrypoint: "sdk-ts", sessionId: id)
+            t.harness.writeTranscript(id: id, lines: [transcript.prompt("Provider copy", at: t.harness.now)])
+        } else {
+            t.harness.writeRollout(id: id, originator: "T3 Code", lines: [Rollout.taskStarted(at: t.harness.now)])
+        }
+        let engine = Engine(sources: [T3Source(), ClaudeSource(), CodexSource()], environment: t.harness.environment)
+        let rows = engine.refresh().sessions
+        #expect(rows.map(\.id) == ["t3:thread"])
+        let row = try #require(rows.first)
+        #expect(row.host == .t3 && row.provider == provider)
+        #expect(row.jumpTarget?.absoluteString == "t3code://threads/env-0001/thread")
     }
     @Test("a Claude session launched by T3 is attributed using its session id")
     func processSessionID() throws {
