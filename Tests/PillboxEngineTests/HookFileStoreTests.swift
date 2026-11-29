@@ -12,6 +12,8 @@ final class HookFileStoreTests: XCTestCase {
         XCTAssertTrue(try store.isEnabled())
         try store.apply(store.preview(.uninstall))
         XCTAssertFalse(try store.isEnabled())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(".claude/settings.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(".codex/hooks.json").path))
     }
 
     func testRejectsSymlinkOutsideDataRoot() throws {

@@ -16,6 +16,14 @@ final class HookInstallerTests: XCTestCase {
         }
     }
 
+    func testExactByteRoundTrips() throws {
+        let inputs = [#"{"x": 1,"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other"}]}]}}"#, "  {\n \"hooks\" : { \"Stop\" : [ ] }, \"x\": 1\n}  ", #"{"\u0068ooks":{"\u0053top":[ ]},"escaped\u002dkey":2}"#]
+        for original in inputs {
+            let installed = try HookInstaller.transform(original, source: .codex, action: .install, executable: "/tmp/pillbox-hook")
+            XCTAssertEqual(try HookInstaller.transform(installed, source: .codex, action: .uninstall, executable: "/tmp/pillbox-hook"), original)
+        }
+    }
+
     func testInstallPreservesThirdPartyBlockBytes() throws {
         let block = #"{ "matcher" : "*", "hooks" : [{ "type" : "command", "command" : "supermemory save" }] }"#
         let original = "{\"hooks\":{\"Stop\":[\(block)]}}"

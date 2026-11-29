@@ -65,7 +65,8 @@ public struct HookFileStore {
                 try check(backup)
                 try manager.copyItem(at: change.url, to: backup)
             }
-            try Data(change.after.utf8).write(to: change.url, options: .atomic)
+            if change.after.isEmpty { try manager.removeItem(at: change.url) }
+            else { try Data(change.after.utf8).write(to: change.url, options: .atomic) }
         }
     }
 }
