@@ -41,6 +41,13 @@ struct LifecycleJumpTests {
         #expect(h.engine().refresh().sessions.first?.terminalPID == 42)
     }
 
+    @Test func jumpDispatchUsesInjectedSideEffect() {
+        var received: JumpAction?
+        let perform = JumpPerformer { received = $0 }
+        perform.perform(.application("com.anthropic.claudefordesktop"))
+        #expect(received == .application("com.anthropic.claudefordesktop"))
+    }
+
     @Test func resolvesJumpTargets() {
         let parents: [Int32: Int32] = [10: 11, 11: 12, 12: 1]
         let apps: Set<Int32> = [12]
