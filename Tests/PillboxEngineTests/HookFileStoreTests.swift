@@ -3,6 +3,33 @@ import XCTest
 @testable import PillboxEngine
 
 final class HookFileStoreTests: XCTestCase {
+    func testHandCreatedEmptyFileSurvivesReinstallWithStaleMarker() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        try store.apply(store.preview(.install))
+        let file = root.appendingPathComponent(".claude/settings.json")
+        let marker = file.appendingPathExtension("pillbox-origin")
+        let stale = try Data(contentsOf: marker)
+        try store.apply(store.preview(.uninstall))
+        try Data().write(to: file)
+        try stale.write(to: marker)
+        try store.apply(store.preview(.install))
+        try store.apply(store.preview(.uninstall))
+        XCTAssertEqual(try Data(contentsOf: file), Data())
+    }
+
+    func testModifiedCreatedFileIsNotDeleted() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        try store.apply(store.preview(.install))
+        let file = root.appendingPathComponent(".claude/settings.json")
+        let contents = try String(contentsOf: file, encoding: .utf8)
+        try (contents + "\n").write(to: file, atomically: true, encoding: .utf8)
+        try store.apply(store.preview(.uninstall))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
     func testMissingFilesInstallAndUninstall() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

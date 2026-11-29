@@ -41,7 +41,9 @@ public enum HookInstaller {
         }
         func entry(_ eventCreated: Bool) -> String {
             let flags = "pillbox-created-\(hooksMember == nil ? 1 : 0)\(eventCreated ? 1 : 0)\(contents.isEmpty ? 1 : 0)"
-            let command = "\(quoted) \(source.rawValue) # \(flags)\(suffix)"
+            let whitespace = contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? " pillbox-whitespace-\(Data(contents.utf8).base64EncodedString()) " : " "
+            let command = "\(quoted) \(source.rawValue) # \(flags)\(whitespace)\(suffix)"
             return "{\"hooks\":[{\"type\":\"command\",\"command\":\(encoded(command))}]}"
         }
         func insertion(_ node: JSONNode, ends: [Int], text: String) {
@@ -64,6 +66,7 @@ public enum HookInstaller {
         var removeEvents = Set<Int>()
         var createdHooks = false
         var createdFile = false
+        var originalWhitespace: String?
         for event in events {
             guard let index = hookMembers.firstIndex(where: { $0.key == event }) else {
                 if action == .install { newEvents.append("\(encoded(event)):[\(entry(true))]") }
@@ -78,6 +81,10 @@ public enum HookInstaller {
                 let selected = Set(commands.indices.filter { commands[$0] != nil })
                 if selected.isEmpty { continue }
                 let ownedCommands = commands.compactMap { $0 }
+                if let command = ownedCommands.first, let range = command.range(of: "pillbox-whitespace-") {
+                    let encoded = command[range.upperBound...].prefix { $0 != " " }
+                    if let data = Data(base64Encoded: String(encoded)) { originalWhitespace = String(data: data, encoding: .utf8) }
+                }
                 createdHooks = createdHooks || ownedCommands.contains { $0.contains("# pillbox-created-1") }
                 createdFile = createdFile || ownedCommands.contains { $0.contains("# pillbox-created-111" + suffix) }
                 let eventCreated = ownedCommands.contains { $0.contains("# pillbox-created-01") || $0.contains("# pillbox-created-11") }
@@ -98,7 +105,10 @@ public enum HookInstaller {
         var output = bytes
         for (range, replacement) in edits.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) { output.replaceSubrange(range, with: replacement.utf8) }
         let result = String(decoding: output, as: UTF8.self)
-        if action == .uninstall && createdFile && ((try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? [String: Any])?.isEmpty == true { return "" }
+        if action == .uninstall && ((try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? [String: Any])?.isEmpty == true {
+            if let originalWhitespace { return originalWhitespace }
+            if createdFile { return "" }
+        }
         return result
     }
 
