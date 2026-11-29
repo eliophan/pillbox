@@ -53,5 +53,6 @@ private struct SettingsView: View {
             Button(String(localized: "Quit Pillbox", bundle: .module)) { NSApp.terminate(nil) }
         }
         .padding(20)
+        .frame(width: 320)
     }
 }
