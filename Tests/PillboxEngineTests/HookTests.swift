@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import Testing
 @testable import PillboxEngine
 
@@ -53,6 +54,34 @@ struct HookExecutableTests {
         try input.fileHandleForWriting.close()
         process.waitUntilExit()
         return (process.terminationStatus, Date().timeIntervalSince(start))
+    }
+
+    @Test(arguments: ["open", "closed", "read-error", "missing-socket"])
+    func exitsPromptly(input: String) throws {
+        let process = Process()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        process.executableURL = root.appendingPathComponent(".build/debug/pillbox-hook")
+        process.arguments = ["claude"]
+        var env = ProcessInfo.processInfo.environment
+        env["PILLBOX_HOOK_SOCKET"] = "/tmp/pillbox-missing-\(UUID().uuidString).sock"
+        process.environment = env
+        let pipe = Pipe()
+        let directory = FileHandle(fileDescriptor: open("/tmp", O_RDONLY), closeOnDealloc: true)
+        defer { try? directory.close(); try? pipe.fileHandleForWriting.close() }
+        process.standardInput = input == "closed" ? FileHandle.nullDevice : (input == "read-error" ? directory : pipe.fileHandleForReading)
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        let start = Date()
+        try process.run()
+        if input == "missing-socket" {
+            pipe.fileHandleForWriting.write(Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"Stop"}"#.utf8))
+            try pipe.fileHandleForWriting.close()
+        }
+        let result = exited.wait(timeout: .now() + 0.2)
+        if result != .success { process.terminate(); process.waitUntilExit() }
+        #expect(result == .success)
+        #expect(process.terminationStatus == 0)
+        #expect(Date().timeIntervalSince(start) < 0.2)
     }
 
     @Test func missingSocketExitsQuickly() throws {
