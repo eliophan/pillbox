@@ -31,7 +31,7 @@ struct PillView: View {
             case .working(let count, let products) where products.count == 1:
                 ProductLogo(product: products[0], size: 16)
                 StatusIcon(status: .working, size: 11)
-                Text("\(count) working", bundle: .module).monospacedDigit()
+                Text("\(count)", bundle: .module).monospacedDigit()
             case .working(let count, let products):
                 LogoStack(products: products, size: 16)
                 StatusIcon(status: .working, size: 11)
@@ -40,12 +40,10 @@ struct PillView: View {
                 let status = Status(session.state) ?? .approval
                 ProductLogo(product: session.product, size: 16)
                 StatusIcon(status: status, size: 11)
-                Text(status.label)
                 if more > 0 { Text("+\(more)", bundle: .module).foregroundStyle(.white.opacity(0.6)) }
             case .done(let session, let more):
                 ProductLogo(product: session.product, size: 16)
                 StatusIcon(status: .done, size: 11)
-                Text("Done", bundle: .module)
                 if more > 0 { Text("+\(more)", bundle: .module).foregroundStyle(.white.opacity(0.6)) }
             }
         }
