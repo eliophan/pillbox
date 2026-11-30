@@ -35,6 +35,29 @@ struct T3SourceTests {
         #expect(t3.engine().refresh().sessions.map(\.state) == [.working, .working, .working])
     }
 
+    /// T3 keeps delegate and subagent threads out of its list. The parent stays busy while one runs,
+    /// and a question one of them asks is a question for the user.
+    @Test(arguments: [
+        ("running", nil, SessionState.working),
+        ("completed", "user_input", .needsYou(.input)),
+        ("completed", "approval", .needsYou(.approval)),
+        ("completed", nil, .done),
+    ])
+    func hiddenChildDrivesItsParent(childRun: String, childRequest: String?, expected: SessionState) throws {
+        let t3 = T3Harness()
+        t3.thread("parent", title: "Worker Activity")
+        t3.run("parent", status: "completed", requested: -900, completed: -300)
+        let lineage = #"{"lineage":{"parentThreadId":"parent","relationshipToParent":"subagent","rootThreadId":"parent"}}"#
+        t3.thread("thread:delegated-task:child", title: "Settings prototype", payload: lineage)
+        t3.run("thread:delegated-task:child", status: childRun, requested: -200,
+               completed: childRun == "running" ? nil : -100)
+        if let childRequest { t3.request("thread:delegated-task:child", kind: childRequest) }
+
+        let rows = t3.engine().refresh().sessions
+        #expect(rows.map(\.id) == ["t3:parent"])
+        #expect(rows.first?.state == expected)
+    }
+
     @Test("a completed latest run is done")
     func completedIsDone() throws {
         let t3 = T3Harness()

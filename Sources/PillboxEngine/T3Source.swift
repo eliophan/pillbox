@@ -110,7 +110,17 @@ public final class T3Source: AgentSource, HidingSessionSource, @unchecked Sendab
             json_extract(t.payload_json, '$.snoozedAt'),
             json_extract(t.payload_json, '$.lastVisitedAt'),
             json_extract(pt.payload_json, '$.nativeThreadRef.nativeId'),
-            json_extract(pt.payload_json, '$.nativeThreadRef.driver')
+            json_extract(pt.payload_json, '$.nativeThreadRef.driver'),
+            (SELECT COUNT(*) FROM orchestration_v2_projection_threads c
+             JOIN orchestration_v2_projection_runs r ON r.thread_id = c.thread_id
+             WHERE \(hiddenDescendant) AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+               AND COALESCE(json_extract(r.payload_json, '$.silent'), 0) != 1),
+            (SELECT COUNT(*) FROM orchestration_v2_projection_threads c
+             JOIN orchestration_v2_projection_runtime_requests q ON q.thread_id = c.thread_id
+             WHERE \(hiddenDescendant) AND q.status = 'pending' AND q.kind = 'user_input'),
+            (SELECT COUNT(*) FROM orchestration_v2_projection_threads c
+             JOIN orchestration_v2_projection_runtime_requests q ON q.thread_id = c.thread_id
+             WHERE \(hiddenDescendant) AND q.status = 'pending' AND q.kind != 'user_input')
         FROM orchestration_v2_projection_threads t
         LEFT JOIN projection_projects p ON p.project_id = t.project_id
         LEFT JOIN orchestration_v2_projection_provider_threads pt
@@ -119,14 +129,25 @@ public final class T3Source: AgentSource, HidingSessionSource, @unchecked Sendab
         """
 
     /// Threads T3's sidebar lists, as in t3code-bar.
-    private static let listed = """
-        t.deleted_at IS NULL AND t.archived_at IS NULL
-          AND t.thread_id NOT LIKE 'thread:%'
-          AND json_extract(t.payload_json, '$.settledAt') IS NULL
-          AND COALESCE(json_extract(t.payload_json, '$.settledOverride'), '') != 'settled'
-          AND json_extract(t.payload_json, '$.delegatedFrom') IS NULL
-          AND COALESCE(json_extract(t.payload_json, '$.lineage.sideChat'), 0) != 1
-          AND COALESCE(json_extract(t.payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'
+    private static let listed = listed("t")
+
+    private static func listed(_ t: String) -> String {
+        """
+        \(t).deleted_at IS NULL AND \(t).archived_at IS NULL
+          AND \(t).thread_id NOT LIKE 'thread:%'
+          AND json_extract(\(t).payload_json, '$.settledAt') IS NULL
+          AND COALESCE(json_extract(\(t).payload_json, '$.settledOverride'), '') != 'settled'
+          AND json_extract(\(t).payload_json, '$.delegatedFrom') IS NULL
+          AND COALESCE(json_extract(\(t).payload_json, '$.lineage.sideChat'), 0) != 1
+          AND COALESCE(json_extract(\(t).payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'
+        """
+    }
+
+    /// Unlisted live threads under `t` (delegates, subagents). The expression matches T3's root-thread index.
+    private static let hiddenDescendant = """
+        CASE WHEN json_valid(c.payload_json) THEN json_extract(c.payload_json, '$.lineage.rootThreadId') END = t.thread_id
+          AND c.thread_id != t.thread_id AND c.updated_at >= ?1
+          AND c.deleted_at IS NULL AND c.archived_at IS NULL AND NOT (\(listed("c")))
         """
 
     /// Every provider session behind a thread the sidebar does not list.
@@ -147,8 +168,10 @@ public final class T3Source: AgentSource, HidingSessionSource, @unchecked Sendab
         let latestStatus = row[7].text
         let latestStarted = row[8].text.flatMap(parseDate)
         let latestCompleted = row[9].text.flatMap(parseDate)
-        let pendingInput = row[10].integer ?? 0
-        let pendingApproval = row[11].integer ?? 0
+        // A hidden delegate or subagent works, and asks, on its parent's behalf.
+        let childWorking = (row[17].integer ?? 0) > 0
+        let pendingInput = (row[10].integer ?? 0) + (row[18].integer ?? 0)
+        let pendingApproval = (row[11].integer ?? 0) + (row[19].integer ?? 0)
         let snoozedUntil = row[12].text.flatMap(parseDate)
         let snoozedAt = row[13].text.flatMap(parseDate)
         let lastVisited = row[14].text.flatMap(parseDate)
@@ -163,7 +186,7 @@ public final class T3Source: AgentSource, HidingSessionSource, @unchecked Sendab
             state = .needsYou(.approval)
         } else if pendingInput > 0 {
             state = .needsYou(.input)
-        } else if activeStatus != nil {
+        } else if activeStatus != nil || childWorking {
             state = .working
         } else if latestStatus == "completed", let completed = latestCompleted,
                   lastVisited.map({ completed > $0 }) ?? true {
