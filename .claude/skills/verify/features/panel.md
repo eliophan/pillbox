@@ -5,7 +5,7 @@
 - Product groups in this order: Claude, T3 Code, Codex. Each group has a small header (logo, uppercase name, "N active"), and a thin divider separates the groups.
 - A row has two lines. The first line holds the project name, the host tag ("Terminal" or "App", none for T3), the status icon, and the label with the elapsed time. The second line holds the title, plus the provider logo on T3 rows.
 - Needs-you rows sort first. Hover highlights a row in a neutral colour.
-- The footer holds "Get alerts when agents need you" and a settings button.
+- There is no footer. Right-click the pill for the menu (Settings…, Quit Pillbox). Agent alerts live in Settings.
 - A "Pair with T3" row appears when the T3 schema check fails.
 - The panel never takes keyboard focus.
 

@@ -37,10 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presenter.onPair = { [weak self] in self?.settings?.show() }
         settingsWindow.onT3 = { [weak self] in self?.settings?.show() }
         alertsWindow = AlertsWindow(root: environment.dataRoot)
-        presenter.alertsEnabled = alertsWindow.enabled()
-        alertsWindow.onChange = { [weak self] in guard let self else { return }; self.presenter.alertsEnabled = self.alertsWindow.enabled() }
-        presenter.onAlerts = { [weak self] in self?.alertsWindow.show() }
-        presenter.onDisableAlerts = { [weak self] in self?.alertsWindow.disable() }
+        settingsWindow.alerts = alertsWindow
         presenter.onSettings = { [weak self] in self?.settingsWindow.show() }
         hookListener = HookSocket.listen { [weak self, engine] event in
             engine?.ingest(event)

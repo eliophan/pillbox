@@ -61,7 +61,8 @@ The visual design was settled by prototype. The reference build is on branch `pr
   - Each product group has a small header (logo, uppercase name, "N active") and a thin divider before the next group.
   - Each row has two lines. Line one holds the project name, the host tag ("Terminal" or "App"; none for T3), the status icon, and the status label with elapsed time. Line two holds the session title, plus the provider logo for T3 rows.
   - Needs-you sessions sort first. Rows highlight neutrally on hover. Agent output is never shown.
-  - The footer holds the "Get alerts when agents need you" action and a settings button.
+  - No footer, like a Live Activity: the panel holds only the activities. Right-click (or Control-click) the pill for a menu with Settings… and Quit Pillbox.
+  - Settings holds Launch at login, Don't auto-expand, Agent alerts (set up or turn off the Claude Code and Codex hooks, with the diff preview) and T3 Connection.
 - **Event card.** No system notifications. When a session needs you or finishes, the panel opens on its own and shows one compact card. The card holds the product logo (with the provider logo for T3), the status icon and phrase ("Approval needed", "Waiting for your input", "Finished"), the title, the project and host, the elapsed time, and two neutral buttons: "Review" or "Open", and "Later".
   - Needs you: about 8 seconds, then the pill keeps showing it.
   - Done: about 4 seconds.
@@ -76,7 +77,7 @@ The visual design was settled by prototype. The reference build is on branch `pr
   - The engine still tracks done and ended sessions (`Snapshot.sessions`); ended ones are kept 10 minutes so a closed session cannot come back on a new process. The views draw `Snapshot.activities`.
   - The pill counts only working, waiting and needs-you sessions.
 - Clicking a row jumps to the session: T3 via `t3code://threads/{environmentId}/{threadId}`, terminal sessions by activating the terminal app, Claude App and Codex App sessions by activating that app (or a deep link if one exists).
-- First launch: sessions are available immediately in the list, with a single hint row to enable alerts. There is no onboarding flow, and the panel does not open automatically.
+- First launch: sessions are available immediately in the list. There is no onboarding flow, and the panel does not open automatically. Alerts are offered in Settings, not in the panel.
 - English UI using String Catalogs for later localization.
 
 ## Technical

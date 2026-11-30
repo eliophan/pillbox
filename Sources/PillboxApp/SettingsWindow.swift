@@ -8,6 +8,7 @@ final class SettingsWindow {
     private let settings = PillboxEngine.Settings(register: { try SMAppService.mainApp.register() }, unregister: { try SMAppService.mainApp.unregister() })
     private var window: NSWindow?
     var onT3: () -> Void = {}
+    var alerts: AlertsWindow?
 
     func registerOnFirstRun() {
         try? settings.registerOnFirstRun()
@@ -17,7 +18,7 @@ final class SettingsWindow {
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = String(localized: "Settings", bundle: .module)
-            window.contentView = NSHostingView(rootView: SettingsView(settings: settings, onT3: onT3))
+            window.contentView = NSHostingView(rootView: SettingsView(settings: settings, alerts: alerts, onT3: onT3))
             window.center()
             window.isReleasedWhenClosed = false
             self.window = window
@@ -29,13 +30,15 @@ final class SettingsWindow {
 
 private struct SettingsView: View {
     let settings: PillboxEngine.Settings
+    let alerts: AlertsWindow?
     let onT3: () -> Void
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var suppressExpansion: Bool
     @State private var error: String?
 
-    init(settings: PillboxEngine.Settings, onT3: @escaping () -> Void) {
+    init(settings: PillboxEngine.Settings, alerts: AlertsWindow?, onT3: @escaping () -> Void) {
         self.settings = settings
+        self.alerts = alerts
         self.onT3 = onT3
         _suppressExpansion = State(initialValue: settings.suppressExpansion)
     }
@@ -53,10 +56,26 @@ private struct SettingsView: View {
             Toggle(String(localized: "Don't auto-expand", bundle: .module), isOn: $suppressExpansion)
                 .onChange(of: suppressExpansion) { _, value in settings.suppressExpansion = value }
             if let error { Text(error).foregroundStyle(.secondary) }
+            if let alerts { AlertsRow(alerts: alerts) }
             Button(String(localized: "T3 Connection…", bundle: .module), action: onT3)
             Button(String(localized: "Quit Pillbox", bundle: .module)) { NSApp.terminate(nil) }
         }
         .padding(20)
         .frame(width: 320)
+    }
+}
+
+/// Hooks let Pillbox see Claude Code and Codex asking for approval or input. T3 Code needs none.
+private struct AlertsRow: View {
+    @ObservedObject var alerts: AlertsWindow
+
+    var body: some View {
+        LabeledContent(String(localized: "Agent alerts", bundle: .module)) {
+            if alerts.isEnabled {
+                Button(String(localized: "Turn off alerts", bundle: .module)) { alerts.disable() }
+            } else {
+                Button(String(localized: "Set Up…", bundle: .module)) { alerts.show() }
+            }
+        }
     }
 }

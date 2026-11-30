@@ -6,17 +6,17 @@ import SwiftUI
 final class AlertsWindow: ObservableObject {
     @Published var changes: [HookFileStore.Change] = []
     @Published var message: String?
+    /// Whether Pillbox's hooks are installed. Settings shows it and offers to turn them on or off.
+    @Published private(set) var isEnabled = false
     private var window: NSWindow?
     private let store: HookFileStore
-    var onChange: () -> Void = {}
 
     init(root: URL) {
         let executable = Bundle.main.url(forAuxiliaryExecutable: "pillbox-hook")
             ?? Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("pillbox-hook")
         store = HookFileStore(root: root, executable: executable.path)
+        isEnabled = (try? store.isEnabled()) ?? false
     }
-
-    func enabled() -> Bool { (try? store.isEnabled()) ?? false }
 
     func show() {
         do {
@@ -44,12 +44,12 @@ final class AlertsWindow: ObservableObject {
             try store.apply(changes)
             changes = []
             message = String(localized: "In Codex, run /hooks once to approve Pillbox's hooks.", bundle: .module)
-            onChange()
+            isEnabled = (try? store.isEnabled()) ?? false
         } catch { message = String(localized: "Unable to enable alerts: \(error.localizedDescription)", bundle: .module) }
     }
 
     func disable() {
-        do { try store.apply(store.preview(.uninstall)); onChange() }
+        do { try store.apply(store.preview(.uninstall)); isEnabled = (try? store.isEnabled()) ?? false }
         catch { message = String(localized: "Unable to turn off alerts: \(error.localizedDescription)", bundle: .module); showError() }
     }
     func close() { window?.orderOut(nil) }

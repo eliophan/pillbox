@@ -11,7 +11,7 @@ This map is the maintained source for verifying what a Pillbox user sees. Read i
 ## Features
 
 - [pill.md](pill.md). The menu bar capsule: logo or logo stack, status icon, count, and the needs-you and done states.
-- [panel.md](panel.md). The list panel: product groups, rows, dividers, footer.
+- [panel.md](panel.md). The list panel: product groups, rows, dividers; the pill's right-click menu.
 - [sources.md](sources.md). Which agent sessions appear (Codex, Claude, T3 Code) and how each host is labelled.
 
 ## Proof and skip reporting

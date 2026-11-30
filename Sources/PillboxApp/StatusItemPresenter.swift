@@ -32,9 +32,6 @@ final class StatusItemPresenter: Presenter {
         didSet { model.onPair = onPair }
     }
     var onSettings: () -> Void = {}
-    var onAlerts: () -> Void = {}
-    var onDisableAlerts: () -> Void = {}
-    var alertsEnabled: Bool { get { model.alertsEnabled } set { model.alertsEnabled = newValue } }
 
     var onSelect: (AgentSession) -> Void = { _ in }
 
@@ -52,9 +49,6 @@ final class StatusItemPresenter: Presenter {
         panel.setAccessibilityIdentifier(AccessibilityID.panel)
         panel.setAccessibilityLabel(String(localized: "Pillbox sessions", bundle: .module))
 
-        model.onAlerts = { [weak self] in self?.hidePanel(); self?.onAlerts() }
-        model.onDisableAlerts = { [weak self] in self?.onDisableAlerts() }
-        model.onSettings = { [weak self] in self?.hidePanel(); self?.onSettings() }
         model.onSelect = { [weak self] session in self?.onSelect(session) }
         model.onReview = { [weak self] in self?.pinOpen() }
         model.onLater = { [weak self] in self?.dismissCard() }
@@ -62,6 +56,8 @@ final class StatusItemPresenter: Presenter {
         guard let button = item.button else { return }
         button.target = self
         button.action = #selector(pillClicked)
+        // Left click toggles the list; right click (or Control-click) opens the menu, like other menu bar items.
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.imagePosition = .imageOnly
         button.setAccessibilityIdentifier(AccessibilityID.pill)
         layoutPill()
@@ -123,8 +119,27 @@ final class StatusItemPresenter: Presenter {
     private var button: NSStatusBarButton? { item.button }
 
     @objc private func pillClicked() {
+        if let event = NSApp.currentEvent, event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
+            showMenu()
+            return
+        }
         if panel.isVisible, !autoOpened { hidePanel() } else { pinOpen() }
     }
+
+    private func showMenu() {
+        hidePanel()
+        let menu = NSMenu()
+        let settings = NSMenuItem(title: String(localized: "Settings…", bundle: .module), action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: String(localized: "Quit Pillbox", bundle: .module), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        item.menu = menu
+        button?.performClick(nil)
+        item.menu = nil // so the next left click opens the list again
+    }
+
+    @objc private func openSettings() { onSettings() }
 
     /// A manual click pins the list open. The engine stops sending cards until it closes.
     func pinOpen() {

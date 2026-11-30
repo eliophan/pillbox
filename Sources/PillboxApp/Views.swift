@@ -7,10 +7,6 @@ final class SnapshotModel: ObservableObject {
     @Published var snapshot = Snapshot.empty
     /// The event card to show instead of the list, while the engine's expand request is open.
     @Published var card: ExpandRequest?
-    @Published var alertsEnabled = false
-    var onAlerts: () -> Void = {}
-    var onDisableAlerts: () -> Void = {}
-    var onSettings: () -> Void = {}
     var onReview: () -> Void = {}
     var onLater: () -> Void = {}
     var onPair: () -> Void = {}
@@ -101,25 +97,8 @@ struct ListPanel: View {
                 if snapshot.pairingRequired.contains(product) { PairingRow(product: product, action: model.onPair) }
                 ForEach(items) { SessionRow(session: $0, now: snapshot.generatedAt, onSelect: model.onSelect) }
             }
-            Divider().overlay(.white.opacity(0.06)).padding(.top, 6)
-            HStack {
-                if model.alertsEnabled {
-                    Text("Alerts on", bundle: .module).font(.system(size: 11)).foregroundStyle(.secondary)
-                    Button(String(localized: "Turn off alerts", bundle: .module)) { model.onDisableAlerts() }.buttonStyle(.plain).font(.system(size: 11))
-                } else {
-                    Button(String(localized: "Get alerts when agents need you", bundle: .module)) { model.onAlerts() }.buttonStyle(.plain).font(.system(size: 11))
-                }
-                Spacer()
-                Button { model.onSettings() } label: {
-                    Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Settings", bundle: .module))
-                .accessibilityIdentifier("pillbox.settings")
-            }
-            .padding(.horizontal, 12).padding(.vertical, 9)
         }
-        .padding(.top, 4)
+        .padding(.vertical, 4)
         .frame(width: 340)
         .glass(16)
         .environment(\.colorScheme, .dark)
