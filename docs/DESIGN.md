@@ -67,7 +67,14 @@ The visual design was settled by prototype. The reference build is on branch `pr
   - Done: about 4 seconds.
   - Simultaneous events merge into one card.
   - It never takes focus. It does not open during Focus/Do Not Disturb or full screen apps; only the pill changes.
-- Done sessions stay until clicked or the session ends. A session ends when its process exits. A desktop-app session has no process of its own, so it ends after 30 minutes without file activity. Ended sessions hide after 10 minutes. The pill counts only working and needs-you sessions.
+- **Lifetime: Live Activities, not a history.** The pill and panel show a session only while it is happening, as a macOS Live Activity or the Dynamic Island does (decided 2026-11-30):
+  - Working, Waiting, Approval and Input sessions show.
+  - A finished session flashes Done (card and pill, about 4 seconds), then leaves the panel. A session already done when Pillbox starts is not shown.
+  - Closing the terminal (the agent process exits, crashes, or `/clear` starts a new session) removes the session at once.
+  - Quitting the host app removes its sessions at once: T3 Code, the Claude app (`Claude`) or the Codex app (`Codex`).
+  - A desktop-app session has no process of its own, so it ends after 30 minutes without file activity.
+  - The engine still tracks done and ended sessions (`Snapshot.sessions`); ended ones are kept 10 minutes so a closed session cannot come back on a new process. The views draw `Snapshot.activities`.
+  - The pill counts only working, waiting and needs-you sessions.
 - Clicking a row jumps to the session: T3 via `t3code://threads/{environmentId}/{threadId}`, terminal sessions by activating the terminal app, Claude App and Codex App sessions by activating that app (or a deep link if one exists).
 - First launch: sessions are available immediately in the list, with a single hint row to enable alerts. There is no onboarding flow, and the panel does not open automatically.
 - English UI using String Catalogs for later localization.

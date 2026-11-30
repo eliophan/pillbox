@@ -81,7 +81,11 @@ public enum PillState: Sendable, Hashable {
 
 /// Everything a `Presenter` needs to draw one frame.
 public struct Snapshot: Sendable, Hashable {
+    /// Every session the engine tracks, including done and ended ones.
     public var sessions: [AgentSession]
+    /// What the pill and panel show, like Live Activities: working, waiting and needs-you sessions, and a
+    /// done one only while its Done flash lasts. Ended sessions and those whose app has quit are gone.
+    public var activities: [AgentSession] = []
     public var pill: PillState
     /// Present while the engine wants the panel open on its own with an event card.
     public var expand: ExpandRequest?
@@ -163,8 +167,10 @@ public final class Engine: @unchecked Sendable {
         defer { lock.unlock() }
         reconciliation = next
         let visible = acknowledged.visibleSessions(in: next.records).sorted(by: Self.order)
-        let presentation = policy.update(sessions: visible, now: now, suppressExpansion: suppressed)
-        return Snapshot(sessions: visible, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
+        // An ended session, or one whose app has quit, is gone at once, like a Live Activity.
+        let current = visible.filter { $0.state != .ended && processSnapshot.hostIsRunning(for: $0) }
+        let presentation = policy.update(sessions: current, now: now, suppressExpansion: suppressed)
+        return Snapshot(sessions: visible, activities: presentation.sessions, pill: presentation.pill, expand: presentation.expand, generatedAt: now, pairingRequired: pairing)
     }
 
     public func acknowledgeDone(_ id: String) {

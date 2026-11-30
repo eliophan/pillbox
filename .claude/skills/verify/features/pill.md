@@ -5,7 +5,7 @@
 - One product active: the product logo, the Working icon (`circle.dashed`, blue), and "N working".
 - Several products active: overlapping logos of equal size with no ring, the Working icon, and the total count.
 - Needs you: the session's logo, then the Approval (shield, amber) or Input (bubble, violet) icon and label, then "+N". It stays until the need is resolved.
-- Done: the session's logo, the Done icon (green), and "Done" for about 4 seconds.
+- Done: the session's logo and the Done icon (green) for about 4 seconds, then the session leaves the pill and panel.
 - Size: 24pt tall, the same as the system Live Activity capsule, with a translucent dark fill. Colour appears on icons only.
 
 ## How to get to it (user POV)

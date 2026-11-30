@@ -300,8 +300,10 @@ struct SessionProcesses {
         }
     }
 
+    static let t3AppNames: Set<String> = ["T3 Code", "T3 Code (Nightly)", "T3 Code (Dev)"]
+
     private func descendsFromT3(_ process: RunningProcess) -> Bool {
-        let names: Set<String> = ["T3 Code", "T3 Code (Nightly)", "T3 Code (Dev)"]
+        let names = Self.t3AppNames
         var parent = process.ppid
         var seen: Set<Int32> = []
         while let pid = parent, seen.insert(pid).inserted, let process = byPID[pid] {
@@ -309,6 +311,19 @@ struct SessionProcesses {
             parent = process.ppid
         }
         return false
+    }
+
+    /// Whether the app that hosts the session is still open. Terminal sessions end with their own process.
+    /// An empty scan (the scan failed) hides nothing.
+    func hostIsRunning(for row: AgentSession) -> Bool {
+        guard !byPID.isEmpty else { return true }
+        let names: Set<String>
+        switch row.host {
+        case .terminal: return true
+        case .t3: names = Self.t3AppNames
+        case .app: names = row.product == .claude ? ["Claude"] : row.product == .codex ? ["Codex"] : []
+        }
+        return names.isEmpty || byPID.values.contains { names.contains($0.name) }
     }
 
     func hasT3Process(_ row: AgentSession) -> Bool {

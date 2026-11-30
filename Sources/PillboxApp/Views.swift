@@ -87,7 +87,7 @@ struct ListPanel: View {
 
     @ViewBuilder private var list: some View {
         let snapshot = model.snapshot
-        let groups = Product.ordered(snapshot.sessions.map(\.product) + snapshot.pairingRequired)
+        let groups = Product.ordered(snapshot.activities.map(\.product) + snapshot.pairingRequired)
         VStack(alignment: .leading, spacing: 0) {
             if groups.isEmpty {
                 Text("No agents running", bundle: .module)
@@ -96,7 +96,7 @@ struct ListPanel: View {
             }
             ForEach(Array(groups.enumerated()), id: \.element) { index, product in
                 if index > 0 { Divider().overlay(.white.opacity(0.08)).padding(.horizontal, 12).padding(.top, 6) }
-                let items = snapshot.sessions.filter { $0.product == product }
+                let items = snapshot.activities.filter { $0.product == product }
                 GroupHeader(product: product, items: items)
                 if snapshot.pairingRequired.contains(product) { PairingRow(product: product, action: model.onPair) }
                 ForEach(items) { SessionRow(session: $0, now: snapshot.generatedAt, onSelect: model.onSelect) }

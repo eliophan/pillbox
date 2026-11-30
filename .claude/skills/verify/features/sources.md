@@ -16,7 +16,7 @@ The sessions appear in the panel and are counted on the pill as soon as the agen
 1. Run `PILLBOX_RUN_ID=sources pillbox-verify launch Fixtures/home --open-panel`.
 2. Run `pillbox-verify shot-panel sources-before`.
 3. Append a `task_complete` event to a working Codex rollout in the copied root. Copy the line shape from the fixture rollout itself. For example, run `pillbox-verify append .codex/sessions/<y>/<m>/<d>/<rollout>.jsonl '<line>'`.
-4. Wait about 3 seconds. Then run `pillbox-verify shot-panel sources-after`. The session must move from Working to Done.
+4. Wait about 2 seconds, then run `pillbox-verify shot-panel sources-after` at once. The session must show Done. Done is a flash of about 4 seconds, like a Live Activity: shoot again after 6 seconds and the row must be gone.
 5. Run `pillbox-verify stop`.
 
 ## Gotchas

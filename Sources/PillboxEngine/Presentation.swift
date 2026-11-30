@@ -40,7 +40,7 @@ struct PresentationPolicy {
     /// Folds the newest sessions into the policy and returns what to present at `now`.
     mutating func update(
         sessions: [AgentSession], now: Date, suppressExpansion: Bool
-    ) -> (pill: PillState, expand: ExpandRequest?) {
+    ) -> (sessions: [AgentSession], pill: PillState, expand: ExpandRequest?) {
         let events = detectEvents(in: sessions, now: now)
         known = Dictionary(sessions.map { ($0.id, $0.state) }, uniquingKeysWith: { _, last in last })
 
@@ -53,7 +53,9 @@ struct PresentationPolicy {
         if let current = card, current.expiresAt <= now { card = nil }
         if !events.isEmpty, !suppressExpansion, !pinned { card = merged(card, events, now: now) }
 
-        return (pill(for: sessions), card)
+        // Like a Live Activity, a finished session shows only while its Done flash lasts.
+        let live = sessions.filter { $0.state != .done || doneUntil[$0.id] != nil }
+        return (live, pill(for: sessions), card)
     }
 
     private func detectEvents(in sessions: [AgentSession], now: Date) -> [CardEvent] {

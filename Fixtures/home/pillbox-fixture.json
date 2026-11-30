@@ -25,14 +25,28 @@
       "name": "claude",
       "cwd": "/Users/dev/harbor",
       "ppid": 104,
-      "arguments": ["claude", "--session-id=0000bbbb-0000-4000-8000-000000000003"]
+      "arguments": [
+        "claude",
+        "--session-id=0000bbbb-0000-4000-8000-000000000003"
+      ]
     },
     {
       "pid": 106,
       "name": "codex",
       "cwd": "/Users/dev/ledger",
       "ppid": 104,
-      "arguments": ["codex", "app-server"]
+      "arguments": [
+        "codex",
+        "app-server"
+      ]
+    },
+    {
+      "pid": 107,
+      "name": "Claude"
+    },
+    {
+      "pid": 108,
+      "name": "Codex"
     }
   ]
 }
