@@ -50,10 +50,11 @@ The visual design was settled by prototype. The reference build is on branch `pr
 
   Needs-you splits into Approval (a permission prompt) and Input (a question or elicitation).
 - **Pill.** An `NSStatusItem` whose button image is a capsule that matches the system Live Activity capsule: 24pt tall, black 70% fill (the Now Playing capsule's fill), a 1pt white 16% hairline border (so it stays visible on a black full-screen menu bar), 8pt horizontal insets, 16pt logos, 12pt semibold text. It is rendered to an image, not hosted as a subview: on an inactive display macOS redraws status items itself, dimming an image like every other item but dropping a subview's fill and clipping its border.
-  - One product: logo, status icon, "3 working".
+  - The pill shows icons and counts only, no status words. The status icon carries the meaning.
+  - One product: logo, status icon, count ("3").
   - Several products: overlapping logos in the shadcn avatar-group style (up to 3, then "+N"), status icon, total count.
-  - Needs you: the session's logo, then the Approval or Input icon and label, then "+N" when more than one waits. It stays until handled.
-  - Done: the session's logo, the Done icon, "Done", for about 4 seconds.
+  - Needs you: the session's logo, then the Approval or Input icon, then "+N" when more than one waits. It stays until handled.
+  - Done: the session's logo and the Done icon, for about 4 seconds.
 - **List panel.** Clicking the pill opens a non-activating `NSPanel` about 340pt wide. It is a dark translucent card (Liquid Glass on macOS 26+) with a 16pt corner radius. Inside, a flat list:
   - Each product group has a small header (logo, uppercase name, "N active") and a thin divider before the next group.
   - Each row has two lines. Line one holds the project name, the host tag ("Terminal" or "App"; none for T3), the status icon, and the status label with elapsed time. Line two holds the session title, plus the provider logo for T3 rows.
