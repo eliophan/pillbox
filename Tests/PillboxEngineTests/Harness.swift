@@ -58,12 +58,13 @@ final class Harness: @unchecked Sendable {
         cwd: String = "/Users/dev/atlas",
         originator: String = "codex_cli_rs",
         at start: Date? = nil,
+        threadSource: String? = nil,
         lines: [String] = []
     ) -> URL {
         let start = start ?? now
         let url = rolloutURL(id: id)
         try! FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let body = ([Rollout.sessionMeta(id: id, cwd: cwd, originator: originator, at: start)] + lines).joined(separator: "\n") + "\n"
+        let body = ([Rollout.sessionMeta(id: id, cwd: cwd, originator: originator, at: start, threadSource: threadSource)] + lines).joined(separator: "\n") + "\n"
         try! body.write(to: url, atomically: true, encoding: .utf8)
         try! FileManager.default.setAttributes([.modificationDate: start], ofItemAtPath: url.path)
         return url
@@ -95,15 +96,23 @@ enum Rollout {
     }
 
     /// The first line of every rollout. `base_instructions` is large in real files.
-    static func sessionMeta(id: String, cwd: String, originator: String, at: Date) -> String {
+    static func sessionMeta(id: String, cwd: String, originator: String, at: Date, threadSource: String? = nil) -> String {
+        var payload: [String: Any] = [
+            "id": id, "session_id": id, "timestamp": iso(at), "cwd": cwd,
+            "originator": originator, "cli_version": "0.170.0", "source": "cli",
+            "model_provider": "openai",
+            "base_instructions": ["text": String(repeating: "You are Codex. ", count: 4000)],
+        ]
+        if let threadSource { payload["thread_source"] = threadSource }
+        return json(["timestamp": iso(at), "ordinal": 0, "type": "session_meta", "payload": payload])
+    }
+
+    /// A multi-agent `wait_agent` call, as Codex records it while it blocks on spawned subagents.
+    static func waitAgent(id: String, at: Date) -> String {
         json([
-            "timestamp": iso(at), "ordinal": 0, "type": "session_meta",
-            "payload": [
-                "id": id, "session_id": id, "timestamp": iso(at), "cwd": cwd,
-                "originator": originator, "cli_version": "0.170.0", "source": "cli",
-                "model_provider": "openai",
-                "base_instructions": ["text": String(repeating: "You are Codex. ", count: 4000)],
-            ] as [String: Any],
+            "timestamp": iso(at), "type": "response_item",
+            "payload": ["type": "function_call", "name": "wait_agent", "namespace": "collaboration", "call_id": id,
+                        "arguments": "{\"timeout_ms\":10000}", "status": "completed"],
         ])
     }
 

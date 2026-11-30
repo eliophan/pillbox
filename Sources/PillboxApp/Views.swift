@@ -223,6 +223,3 @@ private struct SessionRow: View {
     }
 }
 
-private extension SessionState {
-    var isNeedsYou: Bool { if case .needsYou = self { true } else { false } }
-}

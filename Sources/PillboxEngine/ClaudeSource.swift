@@ -22,6 +22,9 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
 
     private struct Turn {
         var working: Bool
+        /// Blocked on `Agent` subagents: the turn waits only on foreground ones, or it ended while
+        /// background ones it launched have not reported back.
+        var waiting = false
         /// The latest conversational record.
         var at: Date
         /// The latest human prompt, when the turn is in flight.
@@ -86,11 +89,11 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             host: .terminal,
             project: project.isEmpty ? parsed.cwd : project,
             title: parsed.title,
-            state: turn.working ? .working : .done,
-            started: turn.working ? turn.promptAt : parsed.startedAt,
+            state: turn.waiting ? .waiting : turn.working ? .working : .done,
+            started: turn.working || turn.waiting ? turn.promptAt : parsed.startedAt,
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
-            changed: min(turn.working ? max(file.modified, turn.at) : turn.at, now),
+            changed: min(turn.working || turn.waiting ? max(file.modified, turn.at) : turn.at, now),
             lastFileActivity: file.modified,
             sourceMarker: parsed.entrypoint, sourceSessionID: file.sourceID, sourceCwd: parsed.cwd
         )
@@ -226,6 +229,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             var last: (working: Bool, at: Date)?
             var promptAt: Date?
             var batch = ToolBatch()
+            var agents = AgentWaits()
             for line in lines.reversed() {
                 guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
                 if tail.customTitle == nil, object["type"] as? String == "custom-title",
@@ -234,15 +238,17 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
                 }
                 if last == nil, let end = turnRecord(object, dates: dates) { last = end }
                 if promptAt == nil { batch.visit(object, dates: dates) }
+                agents.visit(object, inTurn: promptAt == nil, dates: dates)
                 if promptAt == nil, humanPrompt(object) != nil || isInterrupt(object) {
                     promptAt = dates.parse(object["timestamp"] as? String)
                 }
-                if last != nil, promptAt != nil, tail.customTitle != nil { break }
             }
             // A finished turn needs no prompt time; a working turn that starts before the window grows it.
             if let last, promptAt != nil || !last.working || offset == 0 || window >= tailLimit {
                 tail.turn = Turn(
-                    working: last.working, at: last.at, promptAt: promptAt ?? last.at,
+                    working: last.working,
+                    waiting: last.working ? agents.onlyForegroundAgentsOpen : agents.backgroundRunning(since: last.at),
+                    at: last.at, promptAt: promptAt ?? last.at,
                     resumedAt: batch.resumedAt(startReached: offset == 0)
                 )
                 return tail
@@ -318,6 +324,62 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             var copy = self
             if closed || startReached { copy.closeOpenBatch() }
             return copy.answeredAt
+        }
+    }
+
+    /// `Agent` (formerly `Task`) subagent calls on the main thread. Fed records newest first.
+    /// A foreground call stays open until its result arrives. A background call (`run_in_background`) is
+    /// answered at once, and reports back later in a user record holding a `<task-notification>` with
+    /// its `<tool-use-id>`.
+    private struct AgentWaits {
+        private var answered: Set<String> = []
+        private var notified: Set<String> = []
+        private var openForeground = 0
+        private var openOther = 0
+        private var background: [Date] = []
+
+        /// The turn is in flight and every call it is still waiting on is a foreground subagent.
+        var onlyForegroundAgentsOpen: Bool { openForeground > 0 && openOther == 0 }
+
+        /// A background subagent launched in the two hours before the turn ended has not reported back.
+        /// The bound keeps a lost notification from holding a session in Waiting forever.
+        func backgroundRunning(since end: Date) -> Bool {
+            background.contains { end.timeIntervalSince($0) < 2 * 3600 }
+        }
+
+        mutating func visit(_ object: [String: Any], inTurn: Bool, dates: DateParser) {
+            guard let type = object["type"] as? String, type == "user" || type == "assistant",
+                  object["isSidechain"] as? Bool != true,
+                  let message = object["message"] as? [String: Any]
+            else { return }
+            let blocks = message["content"] as? [[String: Any]] ?? []
+            if type == "user" {
+                let texts = [message["content"] as? String] + blocks.map { $0["text"] as? String }
+                for text in texts.compactMap({ $0 }) where text.contains("<task-notification>") {
+                    notified.formUnion(Self.toolUseIDs(in: text))
+                }
+                for block in blocks where block["type"] as? String == "tool_result" {
+                    if let id = block["tool_use_id"] as? String { answered.insert(id) }
+                }
+                return
+            }
+            for block in blocks where block["type"] as? String == "tool_use" {
+                guard let id = block["id"] as? String else { continue }
+                let name = block["name"] as? String
+                let isAgent = name == "Agent" || name == "Task"
+                let input = block["input"] as? [String: Any]
+                if isAgent, input?["run_in_background"] as? Bool == true {
+                    if !notified.contains(id), let at = dates.parse(object["timestamp"] as? String) { background.append(at) }
+                } else if inTurn, !answered.contains(id) {
+                    if isAgent { openForeground += 1 } else { openOther += 1 }
+                }
+            }
+        }
+
+        private static func toolUseIDs(in text: String) -> [String] {
+            text.components(separatedBy: "<tool-use-id>").dropFirst().compactMap {
+                $0.components(separatedBy: "</tool-use-id>").first
+            }
         }
     }
 

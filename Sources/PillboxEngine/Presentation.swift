@@ -64,7 +64,7 @@ struct PresentationPolicy {
             switch session.state {
             case .needsYou(let kind) where before != session.state:
                 return CardEvent(session: session, kind: .needsYou(kind), at: now)
-            case .done where before == .working || before == .waiting || before.map(Self.isNeedsYou) == true:
+            case .done where before == .working || before == .waiting || before?.isNeedsYou == true:
                 return CardEvent(session: session, kind: .done, at: now)
             default:
                 return nil
@@ -82,16 +82,13 @@ struct PresentationPolicy {
 
     /// Needs-you stays until resolved, then a done flash, then the working count.
     private func pill(for sessions: [AgentSession]) -> PillState {
-        let waiting = sessions.filter { Self.isNeedsYou($0.state) }
+        let waiting = sessions.filter { $0.state.isNeedsYou }
         if let first = waiting.first { return .needsYou(first, more: waiting.count - 1) }
         let flashing = sessions.filter { $0.state == .done && doneUntil[$0.id] != nil }
         if let first = flashing.first { return .done(first, more: flashing.count - 1) }
         return Engine.workingPill(for: sessions)
     }
 
-    private static func isNeedsYou(_ state: SessionState) -> Bool {
-        if case .needsYou = state { true } else { false }
-    }
 }
 
 extension EventKind {

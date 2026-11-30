@@ -18,6 +18,8 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
 
     private struct Turn {
         var working: Bool
+        /// In flight, but only waiting in `wait_agent` for subagents it spawned.
+        var waiting = false
         var at: Date
         /// The latest tool output after the turn event: the agent resumed after a permission or tool wait.
         var resumedAt: Date?
@@ -79,7 +81,7 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
             host: .terminal,
             project: project.isEmpty ? parsed.cwd : project,
             title: parsed.title,
-            state: turn.working ? .working : .done,
+            state: turn.waiting ? .waiting : turn.working ? .working : .done,
             started: turn.working ? turn.at : parsed.startedAt,
             // A working turn is active as long as the file changes; a finished one changed when it finished.
             // Clamped so a clock behind the file mtime (fixtures) never yields negative elapsed time.
@@ -129,7 +131,8 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
         defer { try? handle.close() }
         let dates = DateParser()
 
-        guard let head = readHead(handle, dates: dates) else { return nil }
+        // A subagent's rollout belongs to the session that spawned it, which shows it as Waiting.
+        guard let head = readHead(handle, dates: dates), !head.isSubagent else { return nil }
         let size = (try? handle.seekToEnd()).map(Int.init) ?? 0
         return Parsed(
             cwd: head.cwd, originator: head.originator, title: head.title, startedAt: head.startedAt,
@@ -142,13 +145,14 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
         var originator: String
         var startedAt: Date
         var title: String?
+        var isSubagent = false
     }
 
     /// Reads from the start until the meta line and the first real user prompt are found.
     private static func readLocation(_ path: String) -> (cwd: String, marker: String)? {
         guard let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return nil }
         defer { try? handle.close() }
-        guard let head = readHead(handle, dates: DateParser(), includeTitle: false) else { return nil }
+        guard let head = readHead(handle, dates: DateParser(), includeTitle: false), !head.isSubagent else { return nil }
         return (head.cwd, head.originator)
     }
 
@@ -171,7 +175,8 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
                         cwd: cwd,
                         originator: payload["originator"] as? String ?? "",
                         startedAt: dates.parse(payload["timestamp"] as? String) ?? .distantPast,
-                        title: nil
+                        title: nil,
+                        isSubagent: payload["thread_source"] as? String == "subagent"
                     )
                     if !includeTitle { return head }
                 } else if head?.title == nil, let title = userPrompt(object, payload) {
@@ -213,6 +218,7 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
                 batch.visit(line, dates: dates)
                 guard var turn = turnEvent(line, dates: dates) else { continue }
                 turn.resumedAt = batch.resumedAt
+                turn.waiting = turn.working && batch.onlyWaitingOnAgents
                 return turn
             }
             if offset == 0 || window >= tailLimit { return nil }
@@ -234,6 +240,11 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
         private var calls: Set<String> = []
         private var outputs: [String: Date] = [:]
         private var answeredAt: Date?
+        private var openAgentWaits = 0
+        private var openOtherCalls = 0
+
+        /// Every call still without an output is a `wait_agent`: the turn is blocked on its subagents.
+        var onlyWaitingOnAgents: Bool { openAgentWaits > 0 && openOtherCalls == 0 }
 
         mutating func visit(_ line: Data, dates: DateParser) {
             guard line.range(of: callIDMarker) != nil,
@@ -245,6 +256,9 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
             switch kind {
             case "function_call", "custom_tool_call":
                 calls.insert(id)
+                if outputs[id] == nil {
+                    if payload["name"] as? String == "wait_agent" { openAgentWaits += 1 } else { openOtherCalls += 1 }
+                }
             case "function_call_output", "custom_tool_call_output":
                 closeOpenBatch()
                 if let at = dates.parse(object["timestamp"] as? String) { outputs[id] = max(at, outputs[id] ?? at) }

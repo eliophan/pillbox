@@ -161,7 +161,10 @@ func reconcile(
         // Only a newer turn in the file supersedes a hook; transcripts are written after the hook fires.
         let applied = hook.flatMap { hook -> HookObservation? in
             let superseded = row.turnEventAt.map { $0 > hook.received } ?? false
-            return row.state == .ended || row.host == .t3 && row.jumpTarget != nil || superseded ? nil : hook
+            // A transcript that shows the agent waiting on subagents outranks a Stop or prompt hook,
+            // which cannot see them; only a question for the user or the session ending overrides it.
+            let waitingOutranks = row.state == .waiting && !(hook.event.state.map { $0.isNeedsYou || $0 == .ended } ?? false)
+            return row.state == .ended || row.host == .t3 && row.jumpTarget != nil || superseded || waitingOutranks ? nil : hook
         }
         let previous = records[row.id] ?? hook.flatMap { records[$0.rowID] }
         observations[row.id] = ReconcileObservation(row, hook: applied, previous: previous, pending: pendingHooks, now: now)

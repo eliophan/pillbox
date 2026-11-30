@@ -72,6 +72,27 @@ struct Transcript {
         ])
     }
 
+    /// An `Agent` subagent call. A background one is answered at once and reports back later.
+    func agentCall(id: String, background: Bool = false, at: Date) -> String {
+        var input: [String: Any] = ["description": "Review the diff", "prompt": "Review it", "subagent_type": "general-purpose"]
+        if background { input["run_in_background"] = true }
+        return record("assistant", at: at, [
+            "message": [
+                "role": "assistant", "model": "claude-opus-5-5",
+                "content": [["type": "tool_use", "id": id, "name": "Agent", "input": input]],
+                "stop_reason": "tool_use",
+            ] as [String: Any],
+        ])
+    }
+
+    /// The user record Claude Code writes when a background task finishes.
+    func taskNotification(toolUseID: String, at: Date) -> String {
+        record("user", at: at, ["message": [
+            "role": "user",
+            "content": "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>\(toolUseID)</tool-use-id>\n<status>completed</status>\n</task-notification>",
+        ]])
+    }
+
     func customTitle(_ title: String) -> String {
         json(["type": "custom-title", "customTitle": title, "sessionId": sessionId])
     }

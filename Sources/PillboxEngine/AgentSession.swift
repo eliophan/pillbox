@@ -60,6 +60,10 @@ public enum SessionState: Sendable, Hashable {
     case ended
 }
 
+extension SessionState {
+    public var isNeedsYou: Bool { if case .needsYou = self { true } else { false } }
+}
+
 public struct AgentSession: Identifiable, Sendable, Hashable {
     public let id: String
     public var product: Product
