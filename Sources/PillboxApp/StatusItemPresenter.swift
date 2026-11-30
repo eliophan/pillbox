@@ -3,10 +3,6 @@ import PillboxEngine
 import SwiftUI
 
 /// Lets clicks fall through to the status bar button underneath.
-private final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 private final class FloatingPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -23,7 +19,6 @@ enum AccessibilityID {
 final class StatusItemPresenter: Presenter {
     private let model = SnapshotModel()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let pillHost: PassthroughHostingView<PillView>
     private let panel: FloatingPanel
     private let panelHost: NSHostingView<ListPanel>
     private var clickMonitor: Any?
@@ -44,7 +39,6 @@ final class StatusItemPresenter: Presenter {
     var onSelect: (AgentSession) -> Void = { _ in }
 
     init() {
-        pillHost = PassthroughHostingView(rootView: PillView(model: model))
         panelHost = NSHostingView(rootView: ListPanel(model: model))
         panelHost.sizingOptions = [.intrinsicContentSize]
 
@@ -68,7 +62,7 @@ final class StatusItemPresenter: Presenter {
         guard let button = item.button else { return }
         button.target = self
         button.action = #selector(pillClicked)
-        button.addSubview(pillHost)
+        button.imagePosition = .imageOnly
         button.setAccessibilityIdentifier(AccessibilityID.pill)
         layoutPill()
     }
@@ -106,7 +100,10 @@ final class StatusItemPresenter: Presenter {
     /// screen (locked session, CI), so verification does not depend on `screencapture`.
     func writeSnapshots(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for (name, view) in [("pill", pillHost as NSView), ("panel", panelHost as NSView)] {
+        if let pill = button?.image, let tiff = pill.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+            try rep.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("pill.png"))
+        }
+        for (name, view) in [("panel", panelHost as NSView)] {
             view.layoutSubtreeIfNeeded()
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
             view.cacheDisplay(in: view.bounds, to: rep)
@@ -161,11 +158,17 @@ final class StatusItemPresenter: Presenter {
         DispatchQueue.main.async { [weak self] in self?.positionPanel() }
     }
 
+    /// The pill is the button's own image, not a subview. macOS redraws status items on an inactive display
+    /// itself: it dims an image like every other item, but drops a subview's fill and clips its border.
     private func layoutPill() {
         guard let button else { return }
-        let size = pillHost.fittingSize
-        item.length = size.width + 4
-        pillHost.frame = NSRect(x: 2, y: (button.bounds.height - size.height) / 2, width: size.width, height: size.height)
+        let renderer = ImageRenderer(content: PillView(model: model))
+        renderer.scale = max(button.window?.backingScaleFactor ?? 2, 2)
+        guard let image = renderer.nsImage else { return }
+        image.isTemplate = false
+        image.accessibilityDescription = button.accessibilityLabel()
+        button.image = image
+        item.length = image.size.width + 4
     }
 
     private func positionPanel() {
