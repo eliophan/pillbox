@@ -54,6 +54,9 @@ struct PillView: View {
         .padding(.horizontal, 8)
         .frame(height: 24)
         .background(Capsule().fill(Color.black.opacity(0.62)))
+        // The system capsule's hairline. It keeps the pill visible on a black full-screen menu bar, and on an
+        // inactive display, where macOS redraws the item without its dark fill.
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
         .fixedSize()
     }
 }
