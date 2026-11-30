@@ -197,3 +197,28 @@ private struct TimedSessionsSource: AgentSource {
     #expect(rows.first { $0.id == "old" }?.terminalPID == 10)
     #expect(rows.first { $0.id == "new" }?.terminalPID == 20)
 }
+
+/// T3 hides delegate, subagent, side-chat, settled and archived threads from its sidebar. The provider
+/// transcripts behind those threads must not reappear in the panel as T3 rows of their own.
+@Test(arguments: [
+    ("thread:delegated-task:abc", #"{"delegatedFrom":"parent"}"#, false),
+    ("child", #"{"lineage":{"relationshipToParent":"subagent"}}"#, false),
+    ("side", #"{"lineage":{"sideChat":1}}"#, false),
+    ("settled", #"{"settledAt":"2026-11-29T09:00:00Z"}"#, false),
+    ("archived", "{}", true),
+])
+func transcriptOfAThreadT3HidesIsHidden(thread: String, payload: String, archived: Bool) throws {
+    let t = T3Harness()
+    let native = "01a229bb-a565-7812-b015-ee53a1ca5efc"
+    t.thread(thread, provider: "codex", archived: archived, payload: payload)
+    t.run(thread, status: "running", provider: "codex")
+    t.bind(thread, driver: "codex", nativeID: native)
+    t.harness.writeRollout(id: native, cwd: "/tmp/worktrees/t3-0a82d706", originator: "T3 Code",
+                           lines: [Rollout.taskStarted(at: t.harness.now)])
+    t.harness.writeRollout(id: "01a229bb-0000-7000-8000-00000000beef", cwd: "/Users/dev/atlas", lines: [Rollout.taskStarted(at: t.harness.now)])
+    let t3 = T3Connection(dataRoot: t.harness.root)
+    try #require(!t3.usesPairing)
+    let rows = Engine(sources: [t3, CodexSource()], environment: t.harness.environment).refresh().sessions
+    #expect(!rows.contains { $0.sourceSessionID == native })
+    #expect(rows.contains { $0.sourceSessionID == "01a229bb-0000-7000-8000-00000000beef" })
+}

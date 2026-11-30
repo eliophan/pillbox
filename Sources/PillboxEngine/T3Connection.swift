@@ -1,7 +1,7 @@
 import Foundation
 
 /// Selects the default SQLite source or the local paired shell stream.
-public final class T3Connection: AgentSource, @unchecked Sendable {
+public final class T3Connection: AgentSource, HidingSessionSource, @unchecked Sendable {
     private let sqlite = T3Source()
     private let lock = NSLock()
     private let root: URL
@@ -53,6 +53,11 @@ public final class T3Connection: AgentSource, @unchecked Sendable {
             return shell.sessions(environmentID: environmentID, now: environment.now())
         }
         return pairedRows ?? sqlite.sessions(in: environment)
+    }
+
+    /// The paired stream carries only listed threads, so it hides nothing it can name.
+    func hiddenSessions() -> Set<SourceSessionIdentity> {
+        lock.withLock { paired } ? [] : sqlite.hiddenSessions()
     }
 
     private func start() {

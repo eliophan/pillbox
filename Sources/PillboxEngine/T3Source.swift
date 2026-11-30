@@ -1,7 +1,7 @@
 import Foundation
 
 /// T3 Code source: reads `<dataRoot>/.t3/userdata/statev2.sqlite` strictly read-only.
-public final class T3Source: AgentSource, @unchecked Sendable {
+public final class T3Source: AgentSource, HidingSessionSource, @unchecked Sendable {
     /// Threads untouched for longer than this are not read.
     static let lookback: TimeInterval = 24 * 3600
 
@@ -18,6 +18,7 @@ public final class T3Source: AgentSource, @unchecked Sendable {
 
     private let lock = NSLock()
     private var lastHealth = SourceHealth.ok
+    private var lastHidden: Set<SourceSessionIdentity> = []
 
     public init() {}
 
@@ -26,25 +27,42 @@ public final class T3Source: AgentSource, @unchecked Sendable {
     }
 
     public func sessions(in environment: EngineEnvironment) -> [AgentSession] {
-        let (sessions, health) = read(environment)
-        lock.withLock { lastHealth = health }
+        let (sessions, hidden, health) = read(environment)
+        lock.withLock { (lastHealth, lastHidden) = (health, hidden) }
         return sessions
+    }
+
+    /// Delegate, subagent, side-chat, settled, archived, snoozed and already-seen threads. Their
+    /// provider transcripts are on disk too, and must not come back as rows of their own.
+    func hiddenSessions() -> Set<SourceSessionIdentity> {
+        lock.withLock { lastHidden }
     }
 
     /// Not installed (no database or environment id) is silent. A database whose schema is not the
     /// one these queries were written for, or whose query fails, is `pairingRequired`.
-    private func read(_ environment: EngineEnvironment) -> ([AgentSession], SourceHealth) {
+    private func read(_ environment: EngineEnvironment) -> ([AgentSession], Set<SourceSessionIdentity>, SourceHealth) {
         let userdata = environment.dataRoot.appendingPathComponent(".t3/userdata", isDirectory: true)
         guard let db = try? SQLiteReader(path: userdata.appendingPathComponent("statev2.sqlite").path),
               let environmentID = try? String(contentsOf: userdata.appendingPathComponent("environment-id"), encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines),
               !environmentID.isEmpty
-        else { return ([], .ok) }
-        guard Self.isCompatible(db) else { return ([], .pairingRequired(.t3)) }
+        else { return ([], [], .ok) }
+        guard Self.isCompatible(db) else { return ([], [], .pairingRequired(.t3)) }
         let now = environment.now()
         let cutoff = Self.iso(now.addingTimeInterval(-Self.lookback))
-        guard let rows = try? db.rows(Self.threadQuery, [.text(cutoff)]) else { return ([], .pairingRequired(.t3)) }
-        return (rows.compactMap { Self.session($0, environmentID: environmentID, now: now) }, .ok)
+        guard let rows = try? db.rows(Self.threadQuery, [.text(cutoff)]),
+              let unlisted = try? db.rows(Self.unlistedQuery, [.text(cutoff)])
+        else { return ([], [], .pairingRequired(.t3)) }
+        var hidden = Set(unlisted.compactMap { Self.identity(driver: $0[0].text, nativeID: $0[1].text) })
+        var sessions: [AgentSession] = []
+        for row in rows {
+            if let session = Self.session(row, environmentID: environmentID, now: now) {
+                sessions.append(session)
+            } else if let identity = Self.identity(driver: row[16].text, nativeID: row[15].text) {
+                hidden.insert(identity)
+            }
+        }
+        return (sessions, hidden, .ok)
     }
 
     private static func isCompatible(_ db: SQLiteReader) -> Bool {
@@ -97,13 +115,27 @@ public final class T3Source: AgentSource, @unchecked Sendable {
         LEFT JOIN projection_projects p ON p.project_id = t.project_id
         LEFT JOIN orchestration_v2_projection_provider_threads pt
           ON pt.provider_thread_id = t.active_provider_thread_id AND pt.thread_id = t.thread_id
-        WHERE t.updated_at >= ?1 AND t.deleted_at IS NULL AND t.archived_at IS NULL
+        WHERE t.updated_at >= ?1 AND \(listed)
+        """
+
+    /// Threads T3's sidebar lists, as in t3code-bar.
+    private static let listed = """
+        t.deleted_at IS NULL AND t.archived_at IS NULL
           AND t.thread_id NOT LIKE 'thread:%'
           AND json_extract(t.payload_json, '$.settledAt') IS NULL
           AND COALESCE(json_extract(t.payload_json, '$.settledOverride'), '') != 'settled'
           AND json_extract(t.payload_json, '$.delegatedFrom') IS NULL
           AND COALESCE(json_extract(t.payload_json, '$.lineage.sideChat'), 0) != 1
           AND COALESCE(json_extract(t.payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'
+        """
+
+    /// Every provider session behind a thread the sidebar does not list.
+    private static let unlistedQuery = """
+        SELECT json_extract(pt.payload_json, '$.nativeThreadRef.driver'),
+            json_extract(pt.payload_json, '$.nativeThreadRef.nativeId')
+        FROM orchestration_v2_projection_threads t
+        JOIN orchestration_v2_projection_provider_threads pt ON pt.thread_id = t.thread_id
+        WHERE t.updated_at >= ?1 AND NOT (\(listed))
         """
 
     private static func session(_ row: SQLiteReader.Row, environmentID: String, now: Date) -> AgentSession? {
@@ -148,6 +180,11 @@ public final class T3Source: AgentSource, @unchecked Sendable {
             jumpTarget: deepLink(environmentID: environmentID, threadID: id),
             sourceSessionID: row[15].text
         )
+    }
+
+    private static func identity(driver: String?, nativeID: String?) -> SourceSessionIdentity? {
+        guard let provider = provider(driver), let nativeID, !nativeID.isEmpty else { return nil }
+        return SourceSessionIdentity(source: provider.rawValue, id: nativeID)
     }
 
     private static func provider(_ raw: String?) -> Provider? {

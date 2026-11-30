@@ -270,6 +270,8 @@ struct SessionProcesses {
     private var byLocation: [Location: [RunningProcess]] = [:]
     private var t3PIDs: Set<Int32> = []
     private var t3Sessions: Set<SourceSessionIdentity> = []
+    /// Provider sessions behind threads T3 keeps out of its own list. They never show as rows.
+    var hidden: Set<SourceSessionIdentity> = []
 
     var terminalProducts: Set<String> { Set(byLocation.keys.map(\.source)) }
 
@@ -327,6 +329,7 @@ struct SessionProcesses {
             guard let provider = Provider(rawValue: row.product.rawValue), row.sourceCwd != nil else { return row }
             var row = row
             let identity = SourceSessionIdentity(row)
+            if hidden.contains(identity) { return nil }
             row.host = host(for: identity, marker: row.sourceMarker)
             if row.host != .app, owned.contains(identity) { return nil }
             if row.host == .t3 {
@@ -366,7 +369,7 @@ struct SessionProcesses {
             for file in newestFirst {
                 guard !available.isEmpty else { break }
                 guard available.keys.contains(where: { $0.source == file.product.rawValue }),
-                      !owned.contains(file.identity), next.admitsFile(file.identity, modified: file.modified),
+                      !owned.contains(file.identity), !hidden.contains(file.identity), next.admitsFile(file.identity, modified: file.modified),
                       let (cwd, marker) = file.location(), host(for: file.identity, marker: marker) == .terminal else { continue }
                 let location = Location(source: file.product.rawValue, cwd: cwd)
                 guard let slots = available[location], let raw = file.load(), raw.sourceCwd == cwd,

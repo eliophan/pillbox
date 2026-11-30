@@ -50,6 +50,12 @@ public protocol AgentSource: Sendable {
     func health() -> SourceHealth
 }
 
+/// A source whose app hides some sessions that other sources also read from disk.
+protocol HidingSessionSource {
+    /// Provider sessions the last read found behind hidden entries.
+    func hiddenSessions() -> Set<SourceSessionIdentity>
+}
+
 public enum SourceHealth: Sendable, Hashable {
     case ok
     /// The source's data format is not one this build understands, so it reports nothing rather than guess.
@@ -116,7 +122,7 @@ public final class Engine: @unchecked Sendable {
         let now = environment.now()
         var pairing: [Product] = []
         let processes = environment.processes()
-        let processSnapshot = SessionProcesses(processes)
+        var processSnapshot = SessionProcesses(processes)
         let previous = lock.withLock { reconciliation }
         var refreshEnvironment = environment
         refreshEnvironment.now = { now }
@@ -138,6 +144,9 @@ public final class Engine: @unchecked Sendable {
             }
             if case .pairingRequired(let product) = source.health() { pairing.append(product) }
             return sessions
+        }
+        for case let source as any HidingSessionSource in sources {
+            processSnapshot.hidden.formUnion(source.hiddenSessions())
         }
         let suppressed = environment.suppressExpansion()
         let hooks = lock.withLock {
