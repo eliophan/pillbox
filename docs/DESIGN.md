@@ -49,7 +49,7 @@ The visual design was settled by prototype. The reference build is on branch `pr
   | Done | `checkmark.circle` | green |
 
   Needs-you splits into Approval (a permission prompt) and Input (a question or elicitation).
-- **Pill.** An `NSStatusItem` hosting a capsule that matches the system Live Activity capsule: 24pt tall, translucent dark fill, 8pt horizontal insets, 16pt logos, 12pt semibold text.
+- **Pill.** An `NSStatusItem` hosting a capsule that matches the system Live Activity capsule: 24pt tall, translucent dark fill with a 1pt white 16% hairline border (so it stays visible on a black full-screen menu bar and on an inactive display), 8pt horizontal insets, 16pt logos, 12pt semibold text.
   - One product: logo, status icon, "3 working".
   - Several products: overlapping logos in the shadcn avatar-group style (up to 3, then "+N"), status icon, total count.
   - Needs you: the session's logo, then the Approval or Input icon and label, then "+N" when more than one waits. It stays until handled.
