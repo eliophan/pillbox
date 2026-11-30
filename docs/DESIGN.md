@@ -20,7 +20,7 @@ Each source is an adapter conforming to one `AgentSource` interface that emits `
 
 - If the T3 schema check fails, Pillbox stops reading SQLite and offers WebSocket pairing (`orchestration.subscribeShell`). Users can also opt into pairing up front.
 - A session launched by T3 Code is shown once, as a T3 Code row with a provider badge (Claude, Codex). Detection: the agent process descends from the T3 app, the Codex rollout has `originator: "T3 Code"`, or the Claude `--session-id` matches.
-- Pillbox lists the T3 threads that T3's own sidebar lists. Delegate, subagent, side-chat, settled, archived and snoozed threads are hidden, and so are threads already seen after they finished. The Claude or Codex transcript behind a hidden thread is hidden too. A hidden delegate or subagent counts toward the thread it belongs to (same `lineage.rootThreadId`). While one runs and the thread's own turn has finished, the thread shows Waiting (circle.dotted, grey), as T3's sidebar does. Waiting counts as active but opens no card. The pill shows the Waiting icon only when every active session is waiting. If one asks for approval or input, that thread shows Approval or Input.
+- Pillbox lists the T3 threads that T3's own sidebar lists. Delegate, subagent, side-chat, settled, archived and snoozed threads are hidden, and so are threads already seen after they finished. The Claude or Codex transcript behind a hidden thread is hidden too. A hidden delegate or subagent counts toward the thread it belongs to (same `lineage.rootThreadId`). While one runs and the thread's own turn has finished, the thread shows Waiting (`circle-dot-dashed`, grey), as T3's sidebar does. Waiting counts as active but opens no card. The pill shows the Waiting icon only when every active session is waiting. If one asks for approval or input, that thread shows Approval or Input.
 - The paired T3 shell stream does not expose the native provider session ID, so provider-file deduplication can be incomplete when pairing is used.
 - A session launched directly in a terminal shows as Claude or Codex.
 - Desktop apps: Claude Code inside Claude.app (transcript `entrypoint: claude-desktop`) shows as "Claude App". Codex inside the Codex desktop app (rollout `originator: Codex Desktop`) shows as "Codex App". The host is taken from these file markers first, and the process tree is a cross-check. Plain chats in Claude.app or ChatGPT.app live in the cloud and are out of scope.
@@ -39,14 +39,15 @@ The visual design was settled by prototype. The reference build is on branch `pr
 
 - **Products.** Sessions group by product, not by host. Order: Claude, T3 Code, Codex. Terminal and app sessions of Claude share the Claude group, and the same holds for Codex. Every T3 Code session is in the T3 Code group and shows a small provider logo (Claude or Codex).
 - **Logos.** Logos are the icons of the installed apps, looked up by bundle id: `com.anthropic.claudefordesktop`, `com.t3tools.t3code`, `com.openai.codex`. When an app is not installed, a glyph is used instead. Logos are circles and stay the same size whether one or several show. No ring and no status dot on a logo.
-- **Status vocabulary.** Colour lives on icons only, never on backgrounds, buttons, or rows. Icons are static SF Symbols with no animation.
+- **Status vocabulary.** Colour lives on icons only, never on backgrounds, buttons, or rows. Icons are static Lucide icons, the set T3 Code uses, with no animation. They are drawn from Lucide's path data with its 2-unit round stroke (`Sources/PillboxApp/Lucide.swift`, ISC, see `THIRD_PARTY_NOTICES.md`).
 
-  | Status | Symbol | Colour |
+  | Status | Lucide icon | Colour |
   |---|---|---|
-  | Working | `circle.dashed` | blue |
-  | Approval | `checkmark.shield` | amber |
-  | Input | `questionmark.bubble` | violet |
-  | Done | `checkmark.circle` | green |
+  | Working | `circle-dashed` | blue |
+  | Waiting | `circle-dot-dashed` | grey |
+  | Approval | `shield-check` | amber |
+  | Input | `message-circle-question-mark` | violet |
+  | Done | `circle-check` | green |
 
   Needs-you splits into Approval (a permission prompt) and Input (a question or elicitation).
 - **Pill.** An `NSStatusItem` whose button image is a capsule that matches the system Live Activity capsule: 24pt tall, black 70% fill (the Now Playing capsule's fill), a 1pt white 16% hairline border (so it stays visible on a black full-screen menu bar), 8pt horizontal insets, 16pt logos, 12pt semibold text. It is rendered to an image, not hosted as a subview: on an inactive display macOS redraws status items itself, dimming an image like every other item but dropping a subview's fill and clipping its border.

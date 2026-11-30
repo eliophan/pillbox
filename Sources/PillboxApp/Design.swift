@@ -29,13 +29,13 @@ enum Status {
         }
     }
 
-    var symbol: String {
+    var icon: LucideIcon {
         switch self {
-        case .working: "circle.dashed"
-        case .waiting: "circle.dotted"
-        case .approval: "checkmark.shield"
-        case .input: "questionmark.bubble"
-        case .done: "checkmark.circle"
+        case .working: .circleDashed
+        case .waiting: .circleDotDashed
+        case .approval: .shieldCheck
+        case .input: .messageCircleQuestionMark
+        case .done: .circleCheck
         }
     }
 
@@ -55,9 +55,7 @@ struct StatusIcon: View {
     var size: CGFloat = 13
 
     var body: some View {
-        Image(systemName: status.symbol)
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(status.color)
+        LucideGlyph(icon: status.icon, color: status.color).frame(width: size * 1.2, height: size * 1.2)
     }
 }
 
