@@ -185,6 +185,7 @@ final class StatusItemPresenter: Presenter {
         switch pill {
         case .idle: String(localized: "No agents working", bundle: .module)
         case .working(let count, _): String(localized: "\(count) working", bundle: .module)
+        case .waiting(let count, _): String(localized: "\(count) waiting", bundle: .module)
         case .needsYou(let session, let more): String(localized: "\(session.product.displayName) needs you", bundle: .module) + (more > 0 ? String(localized: ", plus \(more) more", bundle: .module) : "")
         case .done(let session, let more): String(localized: "\(session.product.displayName) finished", bundle: .module) + (more > 0 ? String(localized: ", plus \(more) more", bundle: .module) : "")
         }

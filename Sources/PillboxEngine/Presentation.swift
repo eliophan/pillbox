@@ -64,7 +64,7 @@ struct PresentationPolicy {
             switch session.state {
             case .needsYou(let kind) where before != session.state:
                 return CardEvent(session: session, kind: .needsYou(kind), at: now)
-            case .done where before == .working || before.map(Self.isNeedsYou) == true:
+            case .done where before == .working || before == .waiting || before.map(Self.isNeedsYou) == true:
                 return CardEvent(session: session, kind: .done, at: now)
             default:
                 return nil

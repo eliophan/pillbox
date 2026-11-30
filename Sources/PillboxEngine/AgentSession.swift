@@ -53,6 +53,8 @@ public enum Provider: String, Sendable, Hashable {
 
 public enum SessionState: Sendable, Hashable {
     case working
+    /// Its own turn is over, but delegates or subagents it started are still running (T3 "Waiting").
+    case waiting
     case needsYou(NeedKind)
     case done
     case ended

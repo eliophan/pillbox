@@ -71,6 +71,8 @@ extension AgentSource {
 public enum PillState: Sendable, Hashable {
     case idle
     case working(count: Int, products: [Product])
+    /// Every active session is waiting on its own delegates or subagents.
+    case waiting(count: Int, products: [Product])
     /// The first session that needs the user, and how many more wait.
     case needsYou(AgentSession, more: Int)
     /// A session just finished. Shown for about 4 seconds.
@@ -194,10 +196,11 @@ public final class Engine: @unchecked Sendable {
     }
 
     static func workingPill(for sessions: [AgentSession]) -> PillState {
-        let working = sessions.filter { $0.state == .working }
-        guard !working.isEmpty else { return .idle }
-        let products = Product.ordered(working.map(\.product))
-        return .working(count: working.count, products: products)
+        let active = sessions.filter { $0.state == .working || $0.state == .waiting }
+        guard !active.isEmpty else { return .idle }
+        let products = Product.ordered(active.map(\.product))
+        if active.allSatisfy({ $0.state == .waiting }) { return .waiting(count: active.count, products: products) }
+        return .working(count: active.count, products: products)
     }
 }
 
@@ -206,8 +209,9 @@ extension SessionState {
         switch self {
         case .needsYou: 0
         case .working: 1
-        case .done: 2
-        case .ended: 3
+        case .waiting: 2
+        case .done: 3
+        case .ended: 4
         }
     }
 }

@@ -186,8 +186,10 @@ public final class T3Source: AgentSource, HidingSessionSource, @unchecked Sendab
             state = .needsYou(.approval)
         } else if pendingInput > 0 {
             state = .needsYou(.input)
-        } else if activeStatus != nil || childWorking {
+        } else if activeStatus != nil {
             state = .working
+        } else if childWorking {
+            state = .waiting
         } else if latestStatus == "completed", let completed = latestCompleted,
                   lastVisited.map({ completed > $0 }) ?? true {
             state = .done

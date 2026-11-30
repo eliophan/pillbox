@@ -38,7 +38,7 @@ struct T3SourceTests {
     /// T3 keeps delegate and subagent threads out of its list. The parent stays busy while one runs,
     /// and a question one of them asks is a question for the user.
     @Test(arguments: [
-        ("running", nil, SessionState.working),
+        ("running", nil, SessionState.waiting),
         ("completed", "user_input", .needsYou(.input)),
         ("completed", "approval", .needsYou(.approval)),
         ("completed", nil, .done),
@@ -56,6 +56,22 @@ struct T3SourceTests {
         let rows = t3.engine().refresh().sessions
         #expect(rows.map(\.id) == ["t3:parent"])
         #expect(rows.first?.state == expected)
+    }
+
+    @Test("the pill shows waiting only while no active session is working")
+    func waitingPill() {
+        let t3 = T3Harness()
+        t3.thread("parent")
+        t3.run("parent", status: "completed", requested: -900, completed: -300)
+        let lineage = #"{"lineage":{"parentThreadId":"parent","relationshipToParent":"subagent","rootThreadId":"parent"}}"#
+        t3.thread("thread:delegated-task:child", payload: lineage)
+        t3.run("thread:delegated-task:child", status: "running", requested: -200)
+        let engine = t3.engine()
+        #expect(engine.refresh().pill == .waiting(count: 1, products: [.t3]))
+
+        t3.thread("other")
+        t3.run("other", status: "running")
+        #expect(engine.refresh().pill == .working(count: 2, products: [.t3]))
     }
 
     @Test("a completed latest run is done")

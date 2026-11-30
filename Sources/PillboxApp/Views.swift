@@ -28,14 +28,10 @@ struct PillView: View {
             switch model.snapshot.pill {
             case .idle:
                 Image(systemName: "moon.zzz").font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
-            case .working(let count, let products) where products.count == 1:
-                ProductLogo(product: products[0], size: 16)
-                StatusIcon(status: .working, size: 11)
-                Text("\(count)", bundle: .module).monospacedDigit()
             case .working(let count, let products):
-                LogoStack(products: products, size: 16)
-                StatusIcon(status: .working, size: 11)
-                Text("\(count)", bundle: .module).monospacedDigit()
+                ActiveContent(status: .working, count: count, products: products)
+            case .waiting(let count, let products):
+                ActiveContent(status: .waiting, count: count, products: products)
             case .needsYou(let session, let more):
                 let status = Status(session.state) ?? .approval
                 ProductLogo(product: session.product, size: 16)
@@ -56,6 +52,23 @@ struct PillView: View {
         // inactive display, where macOS redraws the item without its dark fill.
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
         .fixedSize()
+    }
+}
+
+/// Logo (or overlapping logos for several products), status icon and count.
+private struct ActiveContent: View {
+    let status: Status
+    let count: Int
+    let products: [Product]
+
+    var body: some View {
+        if products.count == 1 {
+            ProductLogo(product: products[0], size: 16)
+        } else {
+            LogoStack(products: products, size: 16)
+        }
+        StatusIcon(status: status, size: 11)
+        Text("\(count)", bundle: .module).monospacedDigit()
     }
 }
 
@@ -119,7 +132,7 @@ private struct GroupHeader: View {
     let items: [AgentSession]
 
     var body: some View {
-        let active = items.filter { $0.state == .working || $0.state.isNeedsYou }.count
+        let active = items.filter { $0.state == .working || $0.state == .waiting || $0.state.isNeedsYou }.count
         HStack(spacing: 6) {
             ProductLogo(product: product, size: 14)
             Text(product.displayName.uppercased())
@@ -158,6 +171,8 @@ private struct SessionRow: View {
     let onSelect: (AgentSession) -> Void
     @State private var hover = false
 
+    private var isActive: Bool { session.state == .working || session.state == .waiting }
+
     var body: some View {
         let status = Status(session.state)
         VStack(alignment: .leading, spacing: 3) {
@@ -172,8 +187,8 @@ private struct SessionRow: View {
             }
             HStack(spacing: 6) {
                 Text(session.displayTitle)
-                    .font(.system(size: 13, weight: session.state == .working ? .semibold : .regular))
-                    .foregroundStyle(session.state == .working ? .primary : .secondary)
+                    .font(.system(size: 13, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(isActive ? .primary : .secondary)
                     .lineLimit(1)
                 if let provider = session.provider {
                     Spacer(minLength: 0)
@@ -199,6 +214,7 @@ private struct SessionRow: View {
     private func statusText(_ status: Status?) -> String {
         switch status {
         case .working?: String(localized: "Working \(Elapsed.text(from: session.started, to: now))", bundle: .module)
+        case .waiting?: String(localized: "Waiting \(Elapsed.text(from: session.started, to: now))", bundle: .module)
         case .done?: String(localized: "Done · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
         case .approval?: String(localized: "Approval · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
         case .input?: String(localized: "Input · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)

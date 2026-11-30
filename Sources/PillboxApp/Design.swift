@@ -6,11 +6,12 @@ import SwiftUI
 
 /// Colour lives on icons only, never on backgrounds, buttons or rows. Icons are static.
 enum Status {
-    case working, approval, input, done
+    case working, waiting, approval, input, done
 
     init?(_ state: SessionState) {
         switch state {
         case .working: self = .working
+        case .waiting: self = .waiting
         case .needsYou(.approval): self = .approval
         case .needsYou(.input): self = .input
         case .done: self = .done
@@ -21,6 +22,7 @@ enum Status {
     var label: String {
         switch self {
         case .working: String(localized: "Working", bundle: .module)
+        case .waiting: String(localized: "Waiting", bundle: .module)
         case .approval: String(localized: "Approval", bundle: .module)
         case .input: String(localized: "Input", bundle: .module)
         case .done: String(localized: "Done", bundle: .module)
@@ -30,6 +32,7 @@ enum Status {
     var symbol: String {
         switch self {
         case .working: "circle.dashed"
+        case .waiting: "circle.dotted"
         case .approval: "checkmark.shield"
         case .input: "questionmark.bubble"
         case .done: "checkmark.circle"
@@ -39,6 +42,7 @@ enum Status {
     var color: Color {
         switch self {
         case .working: Color(red: 0.42, green: 0.68, blue: 0.98)
+        case .waiting: Color(white: 0.72)
         case .approval: Color(red: 0.96, green: 0.76, blue: 0.30)
         case .input: Color(red: 0.70, green: 0.60, blue: 0.98)
         case .done: Color(red: 0.45, green: 0.85, blue: 0.62)
