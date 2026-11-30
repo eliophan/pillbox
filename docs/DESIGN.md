@@ -57,12 +57,13 @@ The visual design was settled by prototype. The reference build is on branch `pr
   - Several products: overlapping logos in the shadcn avatar-group style (up to 3, then "+N"), status icon, total count.
   - Needs you: the session's logo, then the Approval or Input icon, then "+N" when more than one waits. It stays until handled.
   - Done: the session's logo and the Done icon, for about 4 seconds.
+  - With no activity to show, Pillbox hides the menu bar item and closes the panel. New activity brings the pill back.
 - **List panel.** Clicking the pill opens a non-activating `NSPanel` about 340pt wide. It is a dark translucent card (Liquid Glass on macOS 26+) with a 16pt corner radius. Inside, a flat list:
   - Each product group has a small header (logo, uppercase name, "N active") and a thin divider before the next group.
   - Each row has two lines. Line one holds the project name, the host tag ("Terminal" or "App"; none for T3), the status icon, and the status label with elapsed time. Line two holds the session title, plus the provider logo for T3 rows.
   - Needs-you sessions sort first. Rows highlight neutrally on hover. Agent output is never shown.
   - No footer, like a Live Activity: the panel holds only the activities. Right-click (or Control-click) the pill for a menu with Settings… and Quit Pillbox.
-  - Settings holds Launch at login, Don't auto-expand, Agent alerts (set up or turn off the Claude Code and Codex hooks, with the diff preview) and T3 Connection.
+  - Reopen Pillbox from Finder or Spotlight to open Settings while the pill is hidden. Settings holds Launch at login, Don't auto-expand, Agent alerts, T3 Connection, and Quit Pillbox.
 - **Event card.** No system notifications. When a session needs you or finishes, the panel opens on its own and shows one compact card. The card holds the product logo (with the provider logo for T3), the status icon and phrase ("Approval needed", "Waiting for your input", "Finished"), the title, the project and host, the elapsed time, and two neutral buttons: "Review" or "Open", and "Later".
   - Needs you: about 8 seconds, then the pill keeps showing it.
   - Done: about 4 seconds.

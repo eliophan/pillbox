@@ -82,6 +82,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        settingsWindow.show()
+        return false
+    }
+
     private func refresh() {
         let engine = engine!
         ExpansionGate.update()

@@ -10,7 +10,7 @@
 
 ## How to get to it (user POV)
 
-The pill is always visible in the menu bar while Pillbox runs.
+The pill appears when an agent is active and disappears when the last activity ends, after the Done flash if one is shown. Reopen Pillbox from Finder or Spotlight to open Settings while the pill is hidden.
 
 ## Driving it with pillbox-verify
 

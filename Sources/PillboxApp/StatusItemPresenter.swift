@@ -36,6 +36,7 @@ final class StatusItemPresenter: Presenter {
     var onSelect: (AgentSession) -> Void = { _ in }
 
     init() {
+        item.isVisible = false
         panelHost = NSHostingView(rootView: ListPanel(model: model))
         panelHost.sizingOptions = [.intrinsicContentSize]
 
@@ -60,16 +61,23 @@ final class StatusItemPresenter: Presenter {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.imagePosition = .imageOnly
         button.setAccessibilityIdentifier(AccessibilityID.pill)
-        layoutPill()
     }
 
     func present(_ snapshot: Snapshot) {
         model.snapshot = snapshot
-        applyExpand(snapshot.expand)
+        if snapshot.pill == .idle {
+            if item.isVisible { hidePanel() }
+            item.isVisible = false
+            button?.image = nil
+            return
+        }
+
         button?.setAccessibilityLabel(Self.summary(snapshot.pill))
+        layoutPill()
+        item.isVisible = true
+        applyExpand(snapshot.expand)
         // SwiftUI sizes itself on the next layout pass; measure after it.
         DispatchQueue.main.async { [weak self] in
-            self?.layoutPill()
             if self?.panel.isVisible == true { self?.positionPanel() }
         }
     }
@@ -106,6 +114,7 @@ final class StatusItemPresenter: Presenter {
             try rep.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("\(name).png"))
         }
         let frames = """
+        pill visible: \(item.isVisible)
         pill button window: \(String(describing: button?.window?.frame))
         pill accessibility id: \(button?.accessibilityIdentifier() ?? "nil")
         panel frame: \(panel.frame) visible: \(panel.isVisible)
@@ -143,6 +152,7 @@ final class StatusItemPresenter: Presenter {
 
     /// A manual click pins the list open. The engine stops sending cards until it closes.
     func pinOpen() {
+        guard item.isVisible else { return }
         autoOpened = false
         model.card = nil
         onPin(true)
@@ -198,7 +208,7 @@ final class StatusItemPresenter: Presenter {
 
     private static func summary(_ pill: PillState) -> String {
         switch pill {
-        case .idle: String(localized: "No agents working", bundle: .module)
+        case .idle: ""
         case .working(let count, _): String(localized: "\(count) working", bundle: .module)
         case .waiting(let count, _): String(localized: "\(count) waiting", bundle: .module)
         case .needsYou(let session, let more): String(localized: "\(session.product.displayName) needs you", bundle: .module) + (more > 0 ? String(localized: ", plus \(more) more", bundle: .module) : "")

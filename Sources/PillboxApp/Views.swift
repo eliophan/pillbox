@@ -23,7 +23,7 @@ struct PillView: View {
         HStack(spacing: 6) {
             switch model.snapshot.pill {
             case .idle:
-                Image(systemName: "moon.zzz").font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                EmptyView()
             case .working(let count, let products):
                 ActiveContent(status: .working, count: count, products: products)
             case .waiting(let count, let products):

@@ -4,6 +4,8 @@ A macOS menu bar pill that shows your local AI coding agents: which are working,
 
 Supports Claude Code, Codex CLI, and T3 Code. Install it and it works, no setup required.
 
+The pill appears with agent activity and disappears when the last activity ends. Pillbox keeps watching for new activity in the background. To access Settings while the pill is hidden, reopen Pillbox from Finder or Spotlight.
+
 > Status: early development. The app skeleton, the passive Codex source, and the T3 Code source exist. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Develop
