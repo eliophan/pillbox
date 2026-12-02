@@ -17,6 +17,7 @@ enum LaunchConfig {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var presenter: StatusItemPresenter!
     private let settingsWindow = SettingsWindow()
+    private let updates = Updates()
     private var alertsWindow: AlertsWindow!
     private var engine: Engine!
     private var timer: Timer?
@@ -27,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         settingsWindow.registerOnFirstRun()
+        settingsWindow.updates = updates
+        updates?.start()
         let environment = Self.environment()
         let t3 = T3Connection(dataRoot: environment.dataRoot)
         var sources: [any AgentSource] = [ClaudeSource(), CodexSource(), t3]

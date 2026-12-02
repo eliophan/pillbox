@@ -21,3 +21,5 @@ Report the macOS and agent versions you tested. Describe visible changes with fi
 ## Build the preview app
 
 Run `Scripts/package-app.sh /tmp/pillbox-preview` with a new output directory. The script builds both executables, bundles the app and its resources, and verifies the ad hoc signature. Open the app to test it locally.
+
+After tagging a release, update `version` and `sha256` in `Scripts/install.sh` with the version and SHA-256 of that tag's GitHub source archive. Run the installer with a temporary `HOME` and confirm that the installed app reports the tag's version.

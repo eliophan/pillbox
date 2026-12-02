@@ -16,14 +16,41 @@ The demo shows their logos in that order. The number is the total count of activ
 
 ## Install
 
-Requires macOS 15+ and Xcode with the macOS 26 SDK or later.
+Requires macOS 15+ on Apple silicon.
+
+```sh
+brew install --cask eliophan/tap/pillbox
+```
+
+Open Pillbox from Launchpad or Spotlight. No terminal needs to stay open.
+
+Or download `Pillbox-<version>.zip` from [Releases](https://github.com/eliophan/pillbox/releases), unzip it, and move `Pillbox.app` to `/Applications`. Pillbox is ad hoc signed and not notarized, so macOS blocks the first launch. Open System Settings → Privacy & Security and choose Open Anyway, or run:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Pillbox.app
+```
+
+### Build from source
+
+Requires Xcode with the macOS 26 SDK or later.
 
 ```sh
 brew install eliophan/tap/pillbox
 pillbox
 ```
 
-Click the pill to see sessions. Right-click it for Settings, where you can opt into Agent Alerts or T3 pairing.
+This builds the formula and runs Pillbox in the terminal, so keep that terminal open. To build and install the released version without Homebrew, run:
+
+```sh
+installer="$(mktemp)"
+curl -fsSLo "$installer" https://raw.githubusercontent.com/eliophan/pillbox/main/Scripts/install.sh &&
+  bash "$installer"
+rm -f "$installer"
+```
+
+Open `~/Applications/Pillbox.app` after installation. To update, use `brew upgrade eliophan/tap/pillbox` or rerun the source installer for your installation method.
+
+Click the pill to see sessions. Right-click it for Settings, where you can enable Agent Alerts, pair T3 Code, or check for updates. Packaged builds check GitHub on launch and daily. macOS update notifications are opt-in.
 
 ## Build and contribute
 

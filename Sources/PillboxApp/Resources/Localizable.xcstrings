@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Run brew upgrade eliophan/tap/pillbox.": {},
+    "Open Pillbox Settings to see the release and installation instructions.": {},
+    "Pillbox %@ is available.": {},
+    "Run the source installer again, or download a new build from the release page.": {},
+    "Check for Updates": {},
+    "Notify me about updates": {},
+    "Checking for updates…": {},
+    "Pillbox is up to date.": {},
+    "View Release": {},
+    "Could not check for updates. Try again later.": {},
     "Settings": {},
     "Launch at login": {},
     "Don't auto-expand": {},
