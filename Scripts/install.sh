@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Release maintainers update both values using the tagged source archive.
-version=0.1.1
-sha256=2700e6bf7a42a25431bfc5d561e86cfa7abcc54eae8c9f811e14edc6a9f3a042
+version=0.1.2
+sha256=e459a377d96cd0d7cb4f96de48243e565e911a4f1d86e7be672b00249f887f0e
 
 fail() { printf 'Pillbox: %s\n' "$*" >&2; exit 1; }
 
