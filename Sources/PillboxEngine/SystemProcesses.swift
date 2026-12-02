@@ -4,7 +4,7 @@ import Foundation
 /// The live process scan used by the app. Tests inject a fake list instead.
 public enum SystemProcesses {
     /// The PID tree, with cwd and arguments collected for the named provider processes.
-    public static func list(named names: Set<String> = ["codex", "claude"]) -> [RunningProcess] {
+    public static func list(named names: Set<String> = ["codex", "claude", "opencode", "opencode-cli", "OpenCode"]) -> [RunningProcess] {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/ps")
         task.arguments = ["-axww", "-o", "pid=,ppid=,comm="]

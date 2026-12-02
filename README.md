@@ -8,11 +8,11 @@ Pillbox shows your coding agents' live activity in the macOS menu bar. See which
 
 ## Supported agents
 
-**Claude Code · T3 Code · Codex CLI**
+**Claude Code · T3 Code · Codex CLI · OpenCode 2 (Desktop and CLI)**
 
-The demo shows their logos in that order. The number is the total count of active sessions.
+The demo shows Claude Code, T3 Code, and Codex CLI in that order. The number is the total count of active sessions.
 
-**Up next: OpenCode CLI and Desktop.** [See the agent roadmap](ROADMAP.md#priority-for-zero-setup-detection).
+[See the agent roadmap](ROADMAP.md#priority-for-zero-setup-detection).
 
 ## Install
 

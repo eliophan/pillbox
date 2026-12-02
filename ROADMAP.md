@@ -3,7 +3,7 @@
 | Milestone | Scope |
 | --- | --- |
 | **Public source preview** | Build from source on macOS, run CI, and cover Claude Code, Codex CLI, and T3 Code. Provide an ad hoc signed preview for testing and a Homebrew formula that builds locally. |
-| **More local agents** | Start with OpenCode CLI and Desktop, then work through the priority list below. |
+| **More local agents** | OpenCode 2 Desktop and CLI are supported in source. GitHub Copilot CLI and the integrations below are planned. |
 | **Mac distribution** | Ship a Developer ID-signed, notarized disk image when signing is available. Add a Homebrew cask and test Sparkle updates between signed versions. |
 | **Further integrations** | Validate live session signals for the CLI, desktop, and self-hosted candidates below. |
 
@@ -13,7 +13,6 @@ These are planned integrations. The table lists candidate signals for each adapt
 
 | Product | Signals Pillbox could read |
 | --- | --- |
-| **OpenCode CLI / Desktop** | Local SQLite, running processes, and the event API when reachable. [API](https://opencode.ai/docs/api) |
 | **GitHub Copilot CLI** | Local `session-state` directory. Optional hooks expose session lifecycle events. [Configuration directory](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference) · [Hooks](https://docs.github.com/en/copilot/reference/hooks-reference) |
 | **Gemini CLI** | Per-project session files under `~/.gemini/tmp/<project>/chats/`. [Session management](https://geminicli.com/docs/cli/session-management/) |
 | **Qwen Code** | Per-project JSONL files. Daemon mode exposes an API and session updates. [Session storage](https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/) · [Daemon](https://qwenlm.github.io/qwen-code-docs/en/users/qwen-serve/) |
