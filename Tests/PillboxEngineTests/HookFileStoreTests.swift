@@ -42,17 +42,41 @@ final class HookFileStoreTests: XCTestCase {
         try store.apply(store.preview(.uninstall))
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "\n")
     }
+    func testMigratesLegacyCommandsAndRestoresOriginalWhitespace() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent(".claude/settings.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let original = " \n\t"
+        let legacy = try HookInstaller.transform(original, source: .claude, action: .install, executable: "/tmp/pillbox-hook")
+        XCTAssertTrue(legacy.contains("pillbox-created-"))
+        try legacy.write(to: file, atomically: true, encoding: .utf8)
+        let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
+        try store.apply(store.preview(.install))
+        let installed = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(installed.contains("'/tmp/pillbox-hook' claude # pillbox-hook-v1"))
+        XCTAssertFalse(installed.contains("pillbox-created-"))
+        XCTAssertFalse(installed.contains("pillbox-whitespace-"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.appendingPathExtension("pillbox-origin").path))
+        try store.apply(store.preview(.uninstall))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), original)
+    }
+
     func testRootSlashPreviewAndApply() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let file = root.appendingPathComponent("settings.json")
         try "{}".write(to: file, atomically: true, encoding: .utf8)
-        let store = HookFileStore(root: URL(fileURLWithPath: "/"), executable: "/tmp/pillbox-hook")
-        _ = try store.preview(.install)
-        let change = HookFileStore.Change(url: file, before: "{}", after: "{\"test\":true}", existed: true, action: .install)
-        try store.apply([change])
-        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{\"test\":true}")
+        let store = HookFileStore(root: URL(fileURLWithPath: "/"), executable: "/tmp/pillbox-hook",
+                                  locations: [(.claude, String(file.path.dropFirst()))])
+        let install = try store.preview(.install)
+        XCTAssertEqual(install.map(\.url.path), [file.path])
+        XCTAssertTrue(try XCTUnwrap(install.first).after.contains("pillbox-hook-v1"))
+        try store.apply(install)
+        XCTAssertTrue(try store.isEnabled())
+        try store.apply(store.preview(.uninstall))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{}")
     }
 
     func testReinstallPreservesCreatedFileOrigin() throws {
@@ -147,7 +171,7 @@ final class HookFileStoreTests: XCTestCase {
         let store = HookFileStore(root: root, executable: "/tmp/pillbox-hook")
         let preview = try store.preview(.install)
         try store.apply(preview)
-        let backup = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first { $0.lastPathComponent.hasPrefix("settings.json.") })
+        let backup = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first { $0.pathExtension == "bak" })
         XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), original)
         XCTAssertThrowsError(try store.apply(preview))
         try store.apply(store.preview(.uninstall))

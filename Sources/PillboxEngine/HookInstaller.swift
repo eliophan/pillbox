@@ -5,7 +5,19 @@ public enum HookInstaller {
     public enum Action { case install, uninstall }
     public enum Error: Swift.Error { case invalidConfiguration, invalidExecutable }
 
+    struct Origin: Codable {
+        var createdHooks = false
+        var createdEvents: Set<String> = []
+        var originalWhitespace: String?
+    }
+
     public static func transform(_ contents: String, source: Source, action: Action, executable: String) throws -> String {
+        var origin: Origin?
+        return try transform(contents, source: source, action: action, executable: executable, origin: &origin, sidecar: false)
+    }
+
+    static func transform(_ contents: String, source: Source, action: Action, executable: String,
+                          origin: inout Origin?, sidecar: Bool = true) throws -> String {
         guard executable.hasPrefix("/"), !executable.contains("\n"), !executable.contains("\r") else { throw Error.invalidExecutable }
         let input = contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : contents
         guard (try? JSONSerialization.jsonObject(with: Data(input.utf8))) is [String: Any] else { throw Error.invalidConfiguration }
@@ -27,19 +39,22 @@ public enum HookInstaller {
             guard let node else { return nil }
             return try? JSONSerialization.jsonObject(with: Data(bytes[node.start..<node.end]), options: .fragmentsAllowed) as? String
         }
-        func owned(_ node: JSONNode) -> String? {
+        func owned(_ node: JSONNode) -> (text: String, node: JSONNode)? {
             guard let entry = node.members, entry.count == 1, entry[0].key == "hooks",
                   let commands = entry[0].value.elements, commands.count == 1,
                   let fields = commands[0].members, fields.count == 2,
                   stringValue(fields.first(where: { $0.key == "type" })?.value) == "command",
-                  let command = stringValue(fields.first(where: { $0.key == "command" })?.value), command.hasSuffix(suffix) else { return nil }
-            return command
+                  let commandNode = fields.first(where: { $0.key == "command" })?.value,
+                  let command = stringValue(commandNode), command.hasSuffix(suffix) else { return nil }
+            return (command, commandNode)
         }
         func encoded(_ text: String) -> String {
             let data = try! JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes])
             return String(decoding: data, as: UTF8.self)
         }
+        let shortCommand = quoted + suffix
         func entry(_ eventCreated: Bool) -> String {
+            if sidecar { return "{\"hooks\":[{\"type\":\"command\",\"command\":\(encoded(shortCommand))}]}" }
             let flags = "pillbox-created-\(hooksMember == nil ? 1 : 0)\(eventCreated ? 1 : 0)\(contents.isEmpty ? 1 : 0)"
             let whitespace = contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? " pillbox-whitespace-\(Data(contents.utf8).base64EncodedString()) " : " "
@@ -62,32 +77,61 @@ public enum HookInstaller {
                 edits.append((start..<end, "")); i += 1
             }
         }
+        let hasOwnedEntries = hookMembers.contains { member in
+            member.value.elements?.contains { owned($0) != nil } == true
+        }
+        var stored = hasOwnedEntries ? (origin ?? Origin()) : Origin()
+        if action == .install && sidecar {
+            if hooksMember == nil { stored.createdHooks = true }
+            if input == "{}", contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                stored.originalWhitespace = contents
+            }
+        }
         var newEvents: [String] = []
         var removeEvents = Set<Int>()
-        var createdHooks = false
+        var createdHooks = stored.createdHooks
         var createdFile = false
-        var originalWhitespace: String?
+        var originalWhitespace = stored.originalWhitespace
+        func legacyWhitespace(_ command: String) -> String? {
+            guard let range = command.range(of: "pillbox-whitespace-") else { return nil }
+            let encoded = command[range.upperBound...].prefix { $0 != " " }
+            guard let data = Data(base64Encoded: String(encoded)) else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
         for event in events {
             guard let index = hookMembers.firstIndex(where: { $0.key == event }) else {
-                if action == .install { newEvents.append("\(encoded(event)):[\(entry(true))]") }
+                if action == .install {
+                    newEvents.append("\(encoded(event)):[\(entry(true))]")
+                    if sidecar { stored.createdEvents.insert(event) }
+                }
                 continue
             }
             let array = hookMembers[index].value
             guard let elements = array.elements else { throw Error.invalidConfiguration }
             let commands = elements.map(owned)
             if action == .install {
-                if commands.allSatisfy({ $0 == nil }) { insertion(array, ends: elements.map(\.end), text: entry(false)) }
+                let existing = commands.compactMap { $0 }
+                if existing.isEmpty { insertion(array, ends: elements.map(\.end), text: entry(false)) }
+                if sidecar {
+                    for command in existing {
+                        if command.text.contains("# pillbox-created-1") { stored.createdHooks = true }
+                        if command.text.contains("# pillbox-created-01") || command.text.contains("# pillbox-created-11") {
+                            stored.createdEvents.insert(event)
+                        }
+                        if let whitespace = legacyWhitespace(command.text) { stored.originalWhitespace = whitespace }
+                        if command.text != shortCommand {
+                            edits.append((command.node.start..<command.node.end, encoded(shortCommand)))
+                        }
+                    }
+                }
             } else {
                 let selected = Set(commands.indices.filter { commands[$0] != nil })
                 if selected.isEmpty { continue }
-                let ownedCommands = commands.compactMap { $0 }
-                if let command = ownedCommands.first, let range = command.range(of: "pillbox-whitespace-") {
-                    let encoded = command[range.upperBound...].prefix { $0 != " " }
-                    if let data = Data(base64Encoded: String(encoded)) { originalWhitespace = String(data: data, encoding: .utf8) }
-                }
+                let ownedCommands = commands.compactMap { $0?.text }
+                if let whitespace = ownedCommands.compactMap(legacyWhitespace).first { originalWhitespace = whitespace }
                 createdHooks = createdHooks || ownedCommands.contains { $0.contains("# pillbox-created-1") }
                 createdFile = createdFile || ownedCommands.contains { $0.contains("# pillbox-created-111" + suffix) }
-                let eventCreated = ownedCommands.contains { $0.contains("# pillbox-created-01") || $0.contains("# pillbox-created-11") }
+                let eventCreated = stored.createdEvents.contains(event) || ownedCommands.contains { $0.contains("# pillbox-created-01") || $0.contains("# pillbox-created-11") }
                 if selected.count == elements.count && eventCreated { removeEvents.insert(index) }
                 else { remove(elements.map { ($0.start, $0.end) }, selected: selected) }
             }
@@ -101,6 +145,7 @@ public enum HookInstaller {
                 remove(rootMembers.map { ($0.start, $0.value.end) }, selected: [index])
             } else { remove(hookMembers.map { ($0.start, $0.value.end) }, selected: removeEvents) }
         }
+        if sidecar && action == .install { origin = stored }
         guard !edits.isEmpty else { return contents }
         var output = bytes
         for (range, replacement) in edits.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) { output.replaceSubrange(range, with: replacement.utf8) }
