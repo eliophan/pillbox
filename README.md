@@ -1,48 +1,36 @@
 # Pillbox
 
-Pillbox shows your local coding agents in the macOS menu bar. The pill appears when agents are active, shows when a session needs you or finishes, and hides when the last activity ends. Pillbox keeps watching for new work in the background.
+Pillbox shows your coding agents' live activity in the macOS menu bar. See which agents are working or need you. The pill hides when activity ends and reappears when new work starts.
 
-| Agent | Setup |
-| --- | --- |
-| Claude Code | Local detection. Enable Agent Alerts in Settings for hook-based alerts. |
-| Codex CLI | Local detection. Enable Agent Alerts and approve the hooks in Codex with `/hooks` for hook-based alerts. |
-| T3 Code | Local SQLite by default. A paired connection is optional. |
+![Pillbox showing three active sessions alongside other macOS menu bar activities](docs/verification/preview-pill.gif)
 
-Right-click the pill for Settings. With the packaged app, reopen Pillbox from Finder to reach Settings while the pill is hidden.
+[Watch as MP4](docs/verification/preview-pill.mp4)
 
-## Install with Homebrew
+## Supported agents
 
-The preview formula builds Pillbox locally. It requires Xcode with a macOS 26 SDK.
+**Claude Code · T3 Code · Codex CLI**
+
+The demo shows their logos in that order. The number is the total count of active sessions.
+
+**Up next: OpenCode CLI and Desktop.** [See the agent roadmap](ROADMAP.md#priority-for-zero-setup-detection).
+
+## Install
+
+Requires macOS 15+ and Xcode with the macOS 26 SDK or later.
 
 ```sh
 brew install eliophan/tap/pillbox
 pillbox
 ```
 
-## Build from source
+Click the pill to see sessions. Right-click it for Settings, where you can opt into Agent Alerts or T3 pairing.
 
-Use macOS 15 or later and a Swift 6 toolchain with a macOS 26 SDK.
+## Build and contribute
 
 ```sh
 git clone https://github.com/eliophan/pillbox.git
 cd pillbox
-swift build
-swift test
 swift run Pillbox
 ```
 
-To try Pillbox with synthetic sessions:
-
-```sh
-PILLBOX_DATA_ROOT="$PWD/Fixtures/home" swift run Pillbox --open-panel
-```
-
-The [contributor guide](CONTRIBUTING.md) covers building a local `.app` and adding agent integrations. [GitHub Releases](https://github.com/eliophan/pillbox/releases) hosts previews.
-
-## Contribute
-
-OpenCode is the first planned addition. Pick a task from the [roadmap](ROADMAP.md) or [GitHub Issues](https://github.com/eliophan/pillbox/issues), then follow the [contributor guide](CONTRIBUTING.md).
-
-Pillbox reads agent state on your Mac. Hooks and T3 pairing are opt-in. See the [design](docs/DESIGN.md) for the app and engine architecture.
-
-[MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Contributing](CONTRIBUTING.md) · [Releases](https://github.com/eliophan/pillbox/releases) · [MIT License](LICENSE)

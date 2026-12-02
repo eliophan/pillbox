@@ -1,6 +1,7 @@
 name: macOS
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -25,3 +26,18 @@ jobs:
           Scripts/package-app.sh "$output"
           executable="$output/Pillbox.app/Contents/MacOS/Pillbox"
           test "$("$executable" --version)" = "0.1.0"
+      - name: Create the ad hoc preview disk image
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir "$RUNNER_TEMP/pillbox-artifacts"
+          cd "$RUNNER_TEMP/pillbox-artifacts"
+          image="Pillbox-preview-$(uname -m).dmg"
+          hdiutil create -volname Pillbox -srcfolder "$RUNNER_TEMP/pillbox-preview/Pillbox.app" -format UDZO "$image"
+          hdiutil verify "$image"
+          shasum -a 256 "$image" > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: pillbox-ad-hoc-preview
+          path: ${{ runner.temp }}/pillbox-artifacts/
+          if-no-files-found: error

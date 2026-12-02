@@ -10,16 +10,41 @@ public struct HookEvent: Codable, Sendable {
     public let source: String
     public let title: String?
     public let pid: Int32?
+    let agentID: String?
+
+    init(version: Int, event: String, sessionId: String, cwd: String, source: String, title: String?, pid: Int32?,
+         agentID: String? = nil) {
+        self.version = version
+        self.event = event
+        self.sessionId = sessionId
+        self.cwd = cwd
+        self.source = source
+        self.title = title
+        self.pid = pid
+        self.agentID = agentID
+    }
 
     public var state: SessionState? {
         switch event {
-        case "approval": .needsYou(.approval)
+        case "approval", "permissionNotification": .needsYou(.approval)
         case "input": .needsYou(.input)
         case "working": .working
         case "done": .done
         case "ended": .ended
         default: nil
         }
+    }
+
+    private static func boundedTitle(_ title: String) -> String {
+        let limit = 1600
+        let bytes = title.utf8.prefix(limit + 1)
+        if bytes.count <= limit { return String(title.prefix(200)) }
+
+        // A truncated prefix can end inside a UTF-8 scalar or grapheme. Drop the
+        // last cluster so combining marks and joined emoji are not split.
+        let prefix = String(decoding: bytes.prefix(limit), as: UTF8.self)
+        let complete = prefix.last == "\u{FFFD}" ? prefix.dropLast().dropLast() : prefix.dropLast()
+        return String(complete.prefix(200))
     }
 
     public static func from(payload: Data, source: String) -> HookEvent? {
@@ -33,7 +58,7 @@ public struct HookEvent: Codable, Sendable {
         case "PermissionRequest": event = "approval"
         case "Notification" where source == "claude":
             switch obj["notification_type"] as? String {
-            case "permission_prompt": event = "approval"
+            case "permission_prompt": event = "permissionNotification"
             case "elicitation_dialog", "agent_needs_input": event = "input"
             default: return nil // idle_prompt arrives ~60 s after every finished turn; Stop already marked it done
             }
@@ -42,8 +67,9 @@ public struct HookEvent: Codable, Sendable {
         case "UserPromptSubmit", "SessionStart": event = "working"
         default: return nil
         }
-        let title = (obj["title"] as? String).map { String($0.prefix(200)) }
-        return HookEvent(version: 1, event: event, sessionId: id, cwd: cwd, source: source, title: title, pid: (obj["pid"] as? NSNumber)?.int32Value)
+        let title = (obj["title"] as? String).map(boundedTitle)
+        return HookEvent(version: 1, event: event, sessionId: id, cwd: cwd, source: source, title: title, pid: (obj["pid"] as? NSNumber)?.int32Value,
+                         agentID: source == "claude" ? obj["agent_id"] as? String : nil)
     }
 }
 
@@ -69,7 +95,7 @@ public enum HookSocket {
         let limit = 1800
         func encode(cwd: String, title: String?) -> Data? {
             let frame = HookEvent(version: event.version, event: event.event, sessionId: event.sessionId,
-                cwd: cwd, source: event.source, title: title, pid: event.pid)
+                cwd: cwd, source: event.source, title: title, pid: event.pid, agentID: event.agentID)
             guard let data = try? encoder.encode(frame), data.count <= limit else { return nil }
             return data
         }

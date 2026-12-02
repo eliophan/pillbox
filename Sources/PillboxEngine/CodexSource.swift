@@ -5,9 +5,6 @@ import Foundation
 /// - `task_started` means working; `task_complete` or `turn_aborted` means done.
 /// - The engine uses the originator and process snapshot to assign hosts and track liveness.
 public final class CodexSource: FileSessionSource, @unchecked Sendable {
-    /// Older files are loaded only for a live process.
-    static let lookback: TimeInterval = 24 * 3600
-
     private struct Parsed {
         var cwd: String
         var originator: String
@@ -36,31 +33,16 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
 
     func observations(in environment: EngineEnvironment, terminalProducts: Set<String>)
         -> (rows: [AgentSession], olderFiles: [OlderSessionFile]) {
-        let now = environment.now()
-        let cutoff = now.addingTimeInterval(-Self.lookback)
-        let found = rolloutFiles(under: environment.dataRoot)
-
-        lock.lock()
-        defer { lock.unlock() }
-        var live: Set<String> = []
-        var raw: [AgentSession] = []
-        var olderFiles: [OlderSessionFile] = []
-        for file in found {
-            guard file.modified >= cutoff || environment.boundLiveSessionIDs.contains(file.sessionID) else {
-                if terminalProducts.contains("codex") {
-                    olderFiles.append(OlderSessionFile(
-                        id: file.sessionID, product: .codex, sourceID: file.sourceID, modified: file.modified,
-                        location: { Self.readLocation(file.path) },
-                        load: { self.lock.withLock { self.session(file, now: now) } }
-                    ))
-                }
-                continue
-            }
-            live.insert(file.path)
-            if let row = session(file, now: now) { raw.append(row) }
+        let files = rolloutFiles(under: environment.dataRoot)
+        return lock.withLock {
+            scanSessionFiles(
+                files, product: .codex, environment: environment, terminalProducts: terminalProducts,
+                readLocation: Self.readLocation,
+                load: session,
+                loadDeferred: { file, now in self.lock.withLock { self.session(file, now: now) } },
+                retain: { cache.retain($0) }
+            )
         }
-        cache.retain(live)
-        return (raw, olderFiles)
     }
 
     private func session(_ file: RolloutFile, now: Date) -> AgentSession? {
@@ -96,7 +78,7 @@ public final class CodexSource: FileSessionSource, @unchecked Sendable {
 
     // MARK: Files
 
-    private struct RolloutFile {
+    private struct RolloutFile: SessionFile {
         var path: String
         var modified: Date
         var size: Int

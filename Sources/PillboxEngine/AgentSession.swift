@@ -87,6 +87,8 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
     var sourceStartedAt: Date?
     /// The latest turn boundary the source file records: the prompt of a working turn, or the end of a finished one.
     var turnEventAt: Date?
+    var openToolAt: Date?
+    var subagentProgress: [String: ClaudeToolProgress] = [:]
 
     public init(
         id: String, product: Product, host: Host, project: String?, title: String?,
@@ -111,4 +113,10 @@ public struct AgentSession: Identifiable, Sendable, Hashable {
         self.started = started
         self.changed = changed
     }
+}
+
+
+struct ClaudeToolProgress: Hashable, Sendable {
+    var resumedAt: Date?
+    var openToolAt: Date?
 }

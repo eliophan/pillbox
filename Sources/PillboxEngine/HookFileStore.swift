@@ -9,17 +9,29 @@ public struct HookFileStore {
         public let after: String
         let existed: Bool
         let action: HookInstaller.Action
+        let markerBefore: Data?
+        let markerAfter: Data?
     }
     public enum StoreError: Error { case changedSincePreview, outsideRoot }
 
-    private struct Origin: Codable { let sha256: String }
+    private struct Origin: Codable {
+        let sha256: String?
+        let structure: HookInstaller.Origin?
+    }
     private func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
     private let root: URL
     private let executable: String
+    private let locations: [(HookInstaller.Source, String)]
+
     public init(root: URL, executable: String) {
+        self.init(root: root, executable: executable, locations: [(.claude, ".claude/settings.json"), (.codex, ".codex/hooks.json")])
+    }
+
+    init(root: URL, executable: String, locations: [(HookInstaller.Source, String)]) {
         self.root = root
         self.executable = executable
+        self.locations = locations
     }
 
     private func contains(_ path: String, in base: String) -> Bool {
@@ -67,14 +79,27 @@ public struct HookFileStore {
     }
 
     public func preview(_ action: HookInstaller.Action) throws -> [Change] {
-        try [(HookInstaller.Source.claude, ".claude/settings.json"), (.codex, ".codex/hooks.json")].map { source, path in
+        try locations.map { source, path in
             let url = root.appendingPathComponent(path)
             let contents = try read(url)
-            _ = try read(url.appendingPathExtension("pillbox-origin"))
+            let marker = try read(url.appendingPathExtension("pillbox-origin"))
+            let origin = marker.flatMap { try? JSONDecoder().decode(Origin.self, from: $0) }
             let existed = contents != nil
             guard let before = String(data: contents ?? Data(), encoding: .utf8) else { throw HookInstaller.Error.invalidConfiguration }
-            let after = try HookInstaller.transform(before, source: source, action: action, executable: executable)
-            return Change(url: url, before: before, after: after, existed: existed, action: action)
+            var structure = origin?.structure
+            let after = try HookInstaller.transform(before, source: source, action: action, executable: executable, origin: &structure)
+            let nextMarker: Data?
+            if action == .install {
+                let wasCreated = contents.map { origin?.sha256 == digest($0) } ?? true
+                let nextOrigin = Origin(sha256: wasCreated ? digest(Data(after.utf8)) : nil, structure: structure)
+                // Sets may encode in a different order, so reuse the stored bytes for a no-op install.
+                if before == after, origin?.structure != nil, origin?.sha256 == nextOrigin.sha256 { nextMarker = marker }
+                else { nextMarker = try JSONEncoder().encode(nextOrigin) }
+            } else {
+                nextMarker = origin == nil ? marker : nil
+            }
+            return Change(url: url, before: before, after: after, existed: existed, action: action,
+                          markerBefore: marker, markerAfter: nextMarker)
         }
     }
 
@@ -87,10 +112,10 @@ public struct HookFileStore {
         // Validate both files before changing either one.
         for change in changes {
             let contents = try read(change.url)
-            _ = try read(change.url.appendingPathExtension("pillbox-origin"))
-            guard (contents != nil) == change.existed, contents == (change.existed ? Data(change.before.utf8) : nil) else { throw StoreError.changedSincePreview }
+            let marker = try read(change.url.appendingPathExtension("pillbox-origin"))
+            guard marker == change.markerBefore, (contents != nil) == change.existed, contents == (change.existed ? Data(change.before.utf8) : nil) else { throw StoreError.changedSincePreview }
         }
-        for change in changes where change.before != change.after || (change.action == .install && change.existed) {
+        for change in changes where change.before != change.after || change.markerBefore != change.markerAfter {
             try manager.createDirectory(at: change.url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let parent = change.url.deletingLastPathComponent()
             try check(parent.appendingPathComponent("placeholder"))
@@ -103,11 +128,13 @@ public struct HookFileStore {
             }
             try verifyDirectory()
             let name = change.url.lastPathComponent
-            let input = openat(directory, name, O_RDONLY | O_NOFOLLOW)
+            let input = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
             if change.existed {
                 guard input >= 0 else { throw StoreError.changedSincePreview }
                 let handle = FileHandle(fileDescriptor: input, closeOnDealloc: true)
-                guard (try handle.readToEnd() ?? Data()) == Data(change.before.utf8) else { throw StoreError.changedSincePreview }
+                var info = stat()
+                guard fstat(input, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+                      (try handle.readToEnd() ?? Data()) == Data(change.before.utf8) else { throw StoreError.changedSincePreview }
             } else if input >= 0 { close(input); throw StoreError.changedSincePreview }
             else if errno != ENOENT { throw StoreError.outsideRoot }
             func writeNew(_ name: String, _ data: Data) throws {
@@ -119,23 +146,25 @@ public struct HookFileStore {
                 try handle.close()
             }
             let markerName = name + ".pillbox-origin"
-            let markerFD = openat(directory, markerName, O_RDONLY | O_NOFOLLOW)
-            var origin: Origin?
-            if markerFD >= 0 {
-                let handle = FileHandle(fileDescriptor: markerFD, closeOnDealloc: true)
-                if let data = try handle.readToEnd() { origin = try? JSONDecoder().decode(Origin.self, from: data) }
-            } else if errno != ENOENT { throw StoreError.outsideRoot }
-            if change.action == .install && change.existed && markerFD >= 0 &&
-                (origin?.sha256 != digest(Data(change.before.utf8)) || change.before != change.after) {
-                guard unlinkat(directory, markerName, 0) == 0 else { throw StoreError.outsideRoot }
-                origin = nil
+            guard try read(parent.appendingPathComponent(markerName)) == change.markerBefore else {
+                throw StoreError.changedSincePreview
             }
-            if change.action == .install && !change.existed {
-                if markerFD >= 0 { guard unlinkat(directory, markerName, 0) == 0 else { throw StoreError.outsideRoot } }
-                origin = Origin(sha256: digest(Data(change.after.utf8)))
-                try writeNew(markerName, JSONEncoder().encode(origin))
+            let origin = change.markerBefore.flatMap { try? JSONDecoder().decode(Origin.self, from: $0) }
+            if change.markerBefore != change.markerAfter, let marker = change.markerAfter {
+                let temporaryMarker = ".pillbox-origin-\(UUID().uuidString).tmp"
+                try writeNew(temporaryMarker, marker)
+                defer { _ = unlinkat(directory, temporaryMarker, 0) }
+                try verifyDirectory()
+                var info = stat()
+                if fstatat(directory, markerName, &info, AT_SYMLINK_NOFOLLOW) == 0 && (info.st_mode & S_IFMT) == S_IFLNK {
+                    throw StoreError.outsideRoot
+                }
+                guard renameat(directory, temporaryMarker, directory, markerName) == 0 else { throw StoreError.outsideRoot }
             }
-            if change.before == change.after { continue }
+            if change.before == change.after {
+                if change.markerBefore != nil, change.markerAfter == nil { _ = unlinkat(directory, markerName, 0) }
+                continue
+            }
             if change.existed {
                 try verifyDirectory()
                 let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
@@ -153,7 +182,7 @@ public struct HookFileStore {
                 if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 && (info.st_mode & S_IFMT) == S_IFLNK { throw StoreError.outsideRoot }
                 guard renameat(directory, temp, directory, name) == 0 else { throw StoreError.outsideRoot }
             }
-            if change.action == .uninstall && origin != nil { _ = unlinkat(directory, markerName, 0) }
+            if change.markerBefore != nil, change.markerAfter == nil { _ = unlinkat(directory, markerName, 0) }
         }
     }
 }

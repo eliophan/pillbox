@@ -16,12 +16,30 @@ struct SourceSessionIdentity: Hashable {
     }
 }
 
+struct PermissionRequestKey: Hashable {
+    let session: SourceSessionIdentity
+    let agentID: String?
+}
+
 struct HookObservation {
     let event: HookEvent
     let received: Date
 
     var identity: SourceSessionIdentity { SourceSessionIdentity(source: event.source, id: event.sessionId) }
     var rowID: String { event.source + ":hook:" + event.sessionId }
+    var permissionKey: PermissionRequestKey { PermissionRequestKey(session: identity, agentID: event.agentID) }
+
+    func followingResume(in row: AgentSession) -> Date? {
+        guard let agentID = event.agentID, event.state?.isNeedsYou == true, row.state != .done else {
+            return row.turnEventAt
+        }
+        return row.subagentProgress[agentID]?.resumedAt
+    }
+
+    func openTool(in row: AgentSession) -> Date? {
+        if let agentID = event.agentID { return row.subagentProgress[agentID]?.openToolAt }
+        return row.openToolAt
+    }
 
     func matches(_ session: AgentSession) -> Bool {
         let key = SourceSessionIdentity(session)
@@ -76,6 +94,7 @@ struct SessionRecord {
 struct SessionReconciliation {
     var records: [String: SessionRecord] = [:]
     var evictedFiles: [SourceSessionIdentity: Date] = [:]
+    var recentPermissions: [PermissionRequestKey: Date] = [:]
     fileprivate var observations: [String: ReconcileObservation] = [:]
 
     func admitsFile(_ identity: SourceSessionIdentity, modified: Date) -> Bool {
@@ -144,6 +163,12 @@ func reconcile(
     }
     let observedIDs = Set(rows.map(\.id))
     var hooks = pendingHooks
+    // Claude documents a delay of about six seconds for permission notifications.
+    // Keep a short overlap for duplicate delivery while preserving standalone notifications.
+    next.recentPermissions = previous.recentPermissions.filter { now.timeIntervalSince($0.value) <= 12 }
+    for hook in pendingHooks.values where hook.event.source == "claude" && hook.event.event == "approval" {
+        next.recentPermissions[hook.permissionKey] = hook.received
+    }
     for record in records.values {
         if let hook = record.hook, hooks[hook.identity] == nil { hooks[hook.identity] = hook }
         let row = record.observation
@@ -160,7 +185,13 @@ func reconcile(
         if let hook { hooks.removeValue(forKey: hook.identity) }
         // Only a newer turn in the file supersedes a hook; transcripts are written after the hook fires.
         let applied = hook.flatMap { hook -> HookObservation? in
-            let superseded = row.turnEventAt.map { $0 > hook.received } ?? false
+            let resume = hook.followingResume(in: row)
+            var superseded = resume.map { $0 > hook.received } ?? false
+            if hook.event.event == "permissionNotification", let requested = next.recentPermissions[hook.permissionKey],
+               let resume, resume > requested, hook.openTool(in: row).map({ $0 <= resume }) ?? true {
+                superseded = true
+                next.recentPermissions.removeValue(forKey: hook.permissionKey)
+            }
             // A transcript that shows the agent waiting on subagents outranks a Stop or prompt hook,
             // which cannot see them; only a question for the user or the session ending overrides it.
             let waitingOutranks = row.state == .waiting && !(hook.event.state.map { $0.isNeedsYou || $0 == .ended } ?? false)
@@ -426,7 +457,8 @@ struct SessionProcesses {
             let candidates: [RunningProcess]
             let explicit: Bool
             if let hook, let hinted, hinted.name == row.product.rawValue, !t3PIDs.contains(hinted.pid),
-               hinted.startedAt.map({ $0 <= hook.received }) ?? true {
+               hinted.startedAt.map({ $0 <= hook.received }) ?? true,
+               hinted.pid == remembered?.pid || (remembered == nil && hinted.cwd == row.sourceCwd) {
                 candidates = [hinted]
                 explicit = true
             } else if previous != nil && remembered == nil && !observation.hasNewActivity {
