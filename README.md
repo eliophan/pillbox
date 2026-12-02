@@ -10,6 +10,15 @@ Pillbox shows your local coding agents in the macOS menu bar. The pill appears w
 
 Right-click the pill for Settings. With the packaged app, reopen Pillbox from Finder to reach Settings while the pill is hidden.
 
+## Install with Homebrew
+
+The preview formula builds Pillbox locally. It requires Xcode with a macOS 26 SDK.
+
+```sh
+brew install eliophan/tap/pillbox
+pillbox
+```
+
 ## Build from source
 
 Use macOS 15 or later and a Swift 6 toolchain with a macOS 26 SDK.

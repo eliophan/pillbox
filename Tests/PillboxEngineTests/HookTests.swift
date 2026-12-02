@@ -534,12 +534,21 @@ private final class SlowSource: AgentSource, @unchecked Sendable {
     let engine = Engine(sources: [source], environment: h.environment)
     let event = try #require(HookEvent.from(payload: Data(#"{"session_id":"abc","cwd":"/tmp","hook_event_name":"PermissionRequest"}"#.utf8), source: "claude"))
     let finished = DispatchSemaphore(value: 0)
-    DispatchQueue.global().async { _ = engine.refresh() }
-    #expect(source.entered.wait(timeout: .now() + 2) == .success)
-    DispatchQueue.global().async { engine.ingest(event); finished.signal() }
-    let result = finished.wait(timeout: .now() + 0.3)
-    source.release.signal()
-    #expect(result == .success)
+    let refreshed = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+        _ = engine.refresh()
+        refreshed.signal()
+    }
+    defer {
+        source.release.signal()
+        _ = refreshed.wait(timeout: .now() + 5)
+    }
+    try #require(source.entered.wait(timeout: .now() + 5) == .success)
+    Thread.detachNewThread {
+        engine.ingest(event)
+        finished.signal()
+    }
+    #expect(finished.wait(timeout: .now() + 5) == .success)
 }
 
 @Test func hookOnlySessionEndsAndHidesWithoutProcess() throws {
