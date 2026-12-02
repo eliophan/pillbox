@@ -32,11 +32,11 @@ struct PillView: View {
                 let status = Status(session.state) ?? .approval
                 ProductLogo(product: session.product, size: 16)
                 StatusIcon(status: status, size: 11)
-                if more > 0 { Text("+\(more)", bundle: .module).foregroundStyle(.white.opacity(0.6)) }
+                if more > 0 { Text("+\(more)", bundle: .pillboxResources).foregroundStyle(.white.opacity(0.6)) }
             case .done(let session, let more):
                 ProductLogo(product: session.product, size: 16)
                 StatusIcon(status: .done, size: 11)
-                if more > 0 { Text("+\(more)", bundle: .module).foregroundStyle(.white.opacity(0.6)) }
+                if more > 0 { Text("+\(more)", bundle: .pillboxResources).foregroundStyle(.white.opacity(0.6)) }
             }
         }
         .font(.system(size: 12, weight: .semibold))
@@ -64,7 +64,7 @@ private struct ActiveContent: View {
             LogoStack(products: products, size: 16)
         }
         StatusIcon(status: status, size: 11)
-        Text("\(count)", bundle: .module).monospacedDigit()
+        Text("\(count)", bundle: .pillboxResources).monospacedDigit()
     }
 }
 
@@ -86,7 +86,7 @@ struct ListPanel: View {
         let groups = Product.ordered(snapshot.activities.map(\.product) + snapshot.pairingRequired)
         VStack(alignment: .leading, spacing: 0) {
             if groups.isEmpty {
-                Text("No agents running", bundle: .module)
+                Text("No agents running", bundle: .pillboxResources)
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 24)
             }
@@ -117,7 +117,7 @@ private struct GroupHeader: View {
             Text(product.displayName.uppercased())
                 .font(.system(size: 10, weight: .semibold)).tracking(0.4).foregroundStyle(.secondary)
             Spacer()
-            Text("\(active) active", bundle: .module).font(.system(size: 10)).foregroundStyle(.tertiary)
+            Text("\(active) active", bundle: .pillboxResources).font(.system(size: 10)).foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
     }
@@ -131,7 +131,7 @@ private struct PairingRow: View {
     var body: some View {
         Button(action: action) { HStack(spacing: 6) {
             Image(systemName: "link").font(.system(size: 11)).foregroundStyle(.secondary)
-            Text("Pair with \(product.pairingName)", bundle: .module).font(.system(size: 13)).foregroundStyle(.secondary)
+            Text("Pair with \(product.pairingName)", bundle: .pillboxResources).font(.system(size: 13)).foregroundStyle(.secondary)
             Spacer()
         } }
         .buttonStyle(.plain)
@@ -141,7 +141,7 @@ private struct PairingRow: View {
 }
 
 private extension Product {
-    var pairingName: String { self == .t3 ? String(localized: "T3", bundle: .module) : displayName }
+    var pairingName: String { self == .t3 ? String(localized: "T3", bundle: .pillboxResources) : displayName }
 }
 
 private struct SessionRow: View {
@@ -192,12 +192,12 @@ private struct SessionRow: View {
 
     private func statusText(_ status: Status?) -> String {
         switch status {
-        case .working?: String(localized: "Working \(Elapsed.text(from: session.started, to: now))", bundle: .module)
-        case .waiting?: String(localized: "Waiting \(Elapsed.text(from: session.started, to: now))", bundle: .module)
-        case .done?: String(localized: "Done · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
-        case .approval?: String(localized: "Approval · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
-        case .input?: String(localized: "Input · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
-        case nil: String(localized: "Ended · \(Elapsed.text(from: session.changed, to: now))", bundle: .module)
+        case .working?: String(localized: "Working \(Elapsed.text(from: session.started, to: now))", bundle: .pillboxResources)
+        case .waiting?: String(localized: "Waiting \(Elapsed.text(from: session.started, to: now))", bundle: .pillboxResources)
+        case .done?: String(localized: "Done · \(Elapsed.text(from: session.changed, to: now))", bundle: .pillboxResources)
+        case .approval?: String(localized: "Approval · \(Elapsed.text(from: session.changed, to: now))", bundle: .pillboxResources)
+        case .input?: String(localized: "Input · \(Elapsed.text(from: session.changed, to: now))", bundle: .pillboxResources)
+        case nil: String(localized: "Ended · \(Elapsed.text(from: session.changed, to: now))", bundle: .pillboxResources)
         }
     }
 }

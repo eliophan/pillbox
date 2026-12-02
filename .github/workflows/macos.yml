@@ -3,7 +3,7 @@ name: macOS
 on:
   pull_request:
   push:
-    branches: [main, spec/1-pillbox-v1]
+    branches: [main]
 
 permissions:
   contents: read
@@ -21,5 +21,7 @@ jobs:
           python3 Scripts/check-localizations.py
       - name: Package and verify the preview app
         run: |
-          Scripts/package-app.sh "$RUNNER_TEMP/pillbox-preview"
-          test "$(\"$RUNNER_TEMP/pillbox-preview/Pillbox.app/Contents/MacOS/Pillbox\" --version)" = "0.1.0"
+          output="$RUNNER_TEMP/pillbox-preview"
+          Scripts/package-app.sh "$output"
+          executable="$output/Pillbox.app/Contents/MacOS/Pillbox"
+          test "$("$executable" --version)" = "0.1.0"

@@ -16,7 +16,7 @@ struct EventCardPanel: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                CardButton(title: String(localized: "Later", bundle: .module), action: onLater)
+                CardButton(title: String(localized: "Later", bundle: .pillboxResources), action: onLater)
                 CardButton(title: primaryTitle, action: onReview)
             }
         }
@@ -29,7 +29,7 @@ struct EventCardPanel: View {
     }
 
     private var primaryTitle: String {
-        card.events.contains { if case .needsYou = $0.kind { true } else { false } } ? String(localized: "Review", bundle: .module) : String(localized: "Open", bundle: .module)
+        card.events.contains { if case .needsYou = $0.kind { true } else { false } } ? String(localized: "Review", bundle: .pillboxResources) : String(localized: "Open", bundle: .pillboxResources)
     }
 }
 
@@ -71,9 +71,9 @@ private struct EventLine: View {
 
     private var phrase: String {
         switch event.kind {
-        case .needsYou(.approval): String(localized: "Approval needed", bundle: .module)
-        case .needsYou(.input): String(localized: "Waiting for your input", bundle: .module)
-        case .done: String(localized: "Finished", bundle: .module)
+        case .needsYou(.approval): String(localized: "Approval needed", bundle: .pillboxResources)
+        case .needsYou(.input): String(localized: "Waiting for your input", bundle: .pillboxResources)
+        case .done: String(localized: "Finished", bundle: .pillboxResources)
         }
     }
 

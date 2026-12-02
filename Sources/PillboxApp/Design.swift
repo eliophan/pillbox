@@ -21,11 +21,11 @@ enum Status {
 
     var label: String {
         switch self {
-        case .working: String(localized: "Working", bundle: .module)
-        case .waiting: String(localized: "Waiting", bundle: .module)
-        case .approval: String(localized: "Approval", bundle: .module)
-        case .input: String(localized: "Input", bundle: .module)
-        case .done: String(localized: "Done", bundle: .module)
+        case .working: String(localized: "Working", bundle: .pillboxResources)
+        case .waiting: String(localized: "Waiting", bundle: .pillboxResources)
+        case .approval: String(localized: "Approval", bundle: .pillboxResources)
+        case .input: String(localized: "Input", bundle: .pillboxResources)
+        case .done: String(localized: "Done", bundle: .pillboxResources)
         }
     }
 
@@ -127,7 +127,7 @@ struct LogoStack: View {
                 ProductLogo(product: product, size: size).zIndex(Double(products.count - index))
             }
             if products.count > limit {
-                Text("+\(products.count - limit)", bundle: .module)
+                Text("+\(products.count - limit)", bundle: .pillboxResources)
                     .font(.system(size: size * 0.45, weight: .bold))
                     .frame(width: size, height: size)
                     .background(Circle().fill(Color(white: 0.25)))
@@ -166,10 +166,10 @@ enum Elapsed {
     static func text(from start: Date, to now: Date) -> String {
         let seconds = max(0, Int(now.timeIntervalSince(start)))
         switch seconds {
-        case ..<60: return String(localized: "\(seconds)s", bundle: .module)
-        case ..<3600: return String(localized: "\(seconds / 60)m", bundle: .module)
-        case ..<86_400: return String(localized: "\(seconds / 3600)h \(seconds % 3600 / 60)m", bundle: .module)
-        default: return String(localized: "\(seconds / 86_400)d", bundle: .module)
+        case ..<60: return String(localized: "\(seconds)s", bundle: .pillboxResources)
+        case ..<3600: return String(localized: "\(seconds / 60)m", bundle: .pillboxResources)
+        case ..<86_400: return String(localized: "\(seconds / 3600)h \(seconds % 3600 / 60)m", bundle: .pillboxResources)
+        default: return String(localized: "\(seconds / 86_400)d", bundle: .pillboxResources)
         }
     }
 }
@@ -177,8 +177,8 @@ enum Elapsed {
 extension PillboxEngine.Host {
     var label: String? {
         switch self {
-        case .terminal: String(localized: "Terminal", bundle: .module)
-        case .app: String(localized: "App", bundle: .module)
+        case .terminal: String(localized: "Terminal", bundle: .pillboxResources)
+        case .app: String(localized: "App", bundle: .pillboxResources)
         case .t3: nil
         }
     }
@@ -188,15 +188,15 @@ extension PillboxEngine.Host {
 extension Product {
     var displayName: String {
         switch self {
-        case .claude: String(localized: "Claude", bundle: .module)
-        case .t3: String(localized: "T3 Code", bundle: .module)
-        case .codex: String(localized: "Codex", bundle: .module)
+        case .claude: String(localized: "Claude", bundle: .pillboxResources)
+        case .t3: String(localized: "T3 Code", bundle: .pillboxResources)
+        case .codex: String(localized: "Codex", bundle: .pillboxResources)
         case .other(let name): name
         }
     }
 }
 
 extension AgentSession {
-    var displayTitle: String { title ?? String(localized: "\(product.displayName) session", bundle: .module) }
-    var displayProject: String { project ?? String(localized: "No Project", bundle: .module) }
+    var displayTitle: String { title ?? String(localized: "\(product.displayName) session", bundle: .pillboxResources) }
+    var displayProject: String { project ?? String(localized: "No Project", bundle: .pillboxResources) }
 }

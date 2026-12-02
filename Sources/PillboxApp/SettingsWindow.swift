@@ -17,7 +17,7 @@ final class SettingsWindow {
     func show() {
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = String(localized: "Settings", bundle: .module)
+            window.title = String(localized: "Settings", bundle: .pillboxResources)
             window.contentView = NSHostingView(rootView: SettingsView(settings: settings, alerts: alerts, onT3: onT3))
             window.center()
             window.isReleasedWhenClosed = false
@@ -45,7 +45,7 @@ private struct SettingsView: View {
 
     var body: some View {
         Form {
-            Toggle(String(localized: "Launch at login", bundle: .module), isOn: $launchAtLogin)
+            Toggle(String(localized: "Launch at login", bundle: .pillboxResources), isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, enabled in
                     do { try settings.setLaunchAtLogin(enabled) }
                     catch {
@@ -53,12 +53,12 @@ private struct SettingsView: View {
                         self.error = error.localizedDescription
                     }
                 }
-            Toggle(String(localized: "Don't auto-expand", bundle: .module), isOn: $suppressExpansion)
+            Toggle(String(localized: "Don't auto-expand", bundle: .pillboxResources), isOn: $suppressExpansion)
                 .onChange(of: suppressExpansion) { _, value in settings.suppressExpansion = value }
             if let error { Text(error).foregroundStyle(.secondary) }
             if let alerts { AlertsRow(alerts: alerts) }
-            Button(String(localized: "T3 Connection…", bundle: .module), action: onT3)
-            Button(String(localized: "Quit Pillbox", bundle: .module)) { NSApp.terminate(nil) }
+            Button(String(localized: "T3 Connection…", bundle: .pillboxResources), action: onT3)
+            Button(String(localized: "Quit Pillbox", bundle: .pillboxResources)) { NSApp.terminate(nil) }
         }
         .padding(20)
         .frame(width: 320)
@@ -70,11 +70,11 @@ private struct AlertsRow: View {
     @ObservedObject var alerts: AlertsWindow
 
     var body: some View {
-        LabeledContent(String(localized: "Agent alerts", bundle: .module)) {
+        LabeledContent(String(localized: "Agent alerts", bundle: .pillboxResources)) {
             if alerts.isEnabled {
-                Button(String(localized: "Turn off alerts", bundle: .module)) { alerts.disable() }
+                Button(String(localized: "Turn off alerts", bundle: .pillboxResources)) { alerts.disable() }
             } else {
-                Button(String(localized: "Set Up…", bundle: .module)) { alerts.show() }
+                Button(String(localized: "Set Up…", bundle: .pillboxResources)) { alerts.show() }
             }
         }
     }

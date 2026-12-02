@@ -28,10 +28,10 @@ final class AlertsWindow: ObservableObject {
             }
             changes = try store.preview(.install)
             message = nil
-        } catch { message = String(localized: "Unable to prepare alerts: \(error.localizedDescription)", bundle: .module); changes = [] }
+        } catch { message = String(localized: "Unable to prepare alerts: \(error.localizedDescription)", bundle: .pillboxResources); changes = [] }
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-            window.title = String(localized: "Agent alerts", bundle: .module)
+            window.title = String(localized: "Agent alerts", bundle: .pillboxResources)
             window.contentView = NSHostingView(rootView: AlertsView(model: self))
             window.center()
             self.window = window
@@ -44,19 +44,19 @@ final class AlertsWindow: ObservableObject {
         do {
             try store.apply(changes)
             changes = []
-            message = String(localized: "In Codex, run /hooks once to approve Pillbox's hooks.", bundle: .module)
+            message = String(localized: "In Codex, run /hooks once to approve Pillbox's hooks.", bundle: .pillboxResources)
             isEnabled = (try? store.isEnabled()) ?? false
-        } catch { message = String(localized: "Unable to enable alerts: \(error.localizedDescription)", bundle: .module) }
+        } catch { message = String(localized: "Unable to enable alerts: \(error.localizedDescription)", bundle: .pillboxResources) }
     }
 
     func disable() {
         do { try store.apply(store.preview(.uninstall)); isEnabled = (try? store.isEnabled()) ?? false }
-        catch { message = String(localized: "Unable to turn off alerts: \(error.localizedDescription)", bundle: .module); showError() }
+        catch { message = String(localized: "Unable to turn off alerts: \(error.localizedDescription)", bundle: .pillboxResources); showError() }
     }
     func close() { window?.orderOut(nil) }
     private func showError() {
         let alert = NSAlert()
-        alert.messageText = message ?? String(localized: "Unable to turn off alerts", bundle: .module)
+        alert.messageText = message ?? String(localized: "Unable to turn off alerts", bundle: .pillboxResources)
         alert.runModal()
     }
 }
@@ -65,10 +65,10 @@ private struct AlertsView: View {
     @ObservedObject var model: AlertsWindow
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Get alerts when agents need you", bundle: .module).font(.headline)
+            Text("Get alerts when agents need you", bundle: .pillboxResources).font(.headline)
             if let message = model.message { Text(message).textSelection(.enabled) }
             if !model.changes.isEmpty {
-                Text("Review the changes to your hook files:", bundle: .module)
+                Text("Review the changes to your hook files:", bundle: .pillboxResources)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(model.changes, id: \.url) { change in
@@ -81,8 +81,8 @@ private struct AlertsView: View {
             Spacer()
             HStack {
                 Spacer()
-                Button(model.changes.isEmpty ? String(localized: "Close", bundle: .module) : String(localized: "Cancel", bundle: .module)) { model.close() }
-                if !model.changes.isEmpty { Button(String(localized: "Enable", bundle: .module)) { model.enable() } }
+                Button(model.changes.isEmpty ? String(localized: "Close", bundle: .pillboxResources) : String(localized: "Cancel", bundle: .pillboxResources)) { model.close() }
+                if !model.changes.isEmpty { Button(String(localized: "Enable", bundle: .pillboxResources)) { model.enable() } }
             }
         }.padding(20).frame(minWidth: 500, minHeight: 400)
     }

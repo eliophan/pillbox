@@ -48,7 +48,7 @@ final class StatusItemPresenter: Presenter {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = panelHost
         panel.setAccessibilityIdentifier(AccessibilityID.panel)
-        panel.setAccessibilityLabel(String(localized: "Pillbox sessions", bundle: .module))
+        panel.setAccessibilityLabel(String(localized: "Pillbox sessions", bundle: .pillboxResources))
 
         model.onSelect = { [weak self] session in self?.onSelect(session) }
         model.onReview = { [weak self] in self?.pinOpen() }
@@ -138,11 +138,11 @@ final class StatusItemPresenter: Presenter {
     private func showMenu() {
         hidePanel()
         let menu = NSMenu()
-        let settings = NSMenuItem(title: String(localized: "Settings…", bundle: .module), action: #selector(openSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: String(localized: "Settings…", bundle: .pillboxResources), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: String(localized: "Quit Pillbox", bundle: .module), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: String(localized: "Quit Pillbox", bundle: .pillboxResources), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         item.menu = menu
         button?.performClick(nil)
         item.menu = nil // so the next left click opens the list again
@@ -209,10 +209,10 @@ final class StatusItemPresenter: Presenter {
     private static func summary(_ pill: PillState) -> String {
         switch pill {
         case .idle: ""
-        case .working(let count, _): String(localized: "\(count) working", bundle: .module)
-        case .waiting(let count, _): String(localized: "\(count) waiting", bundle: .module)
-        case .needsYou(let session, let more): String(localized: "\(session.product.displayName) needs you", bundle: .module) + (more > 0 ? String(localized: ", plus \(more) more", bundle: .module) : "")
-        case .done(let session, let more): String(localized: "\(session.product.displayName) finished", bundle: .module) + (more > 0 ? String(localized: ", plus \(more) more", bundle: .module) : "")
+        case .working(let count, _): String(localized: "\(count) working", bundle: .pillboxResources)
+        case .waiting(let count, _): String(localized: "\(count) waiting", bundle: .pillboxResources)
+        case .needsYou(let session, let more): String(localized: "\(session.product.displayName) needs you", bundle: .pillboxResources) + (more > 0 ? String(localized: ", plus \(more) more", bundle: .pillboxResources) : "")
+        case .done(let session, let more): String(localized: "\(session.product.displayName) finished", bundle: .pillboxResources) + (more > 0 ? String(localized: ", plus \(more) more", bundle: .pillboxResources) : "")
         }
     }
 }
