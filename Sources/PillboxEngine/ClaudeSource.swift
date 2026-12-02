@@ -301,6 +301,10 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
         private var newestOpenAt: Date?
         private var closed = false
 
+        init(subagent: Bool) {
+            self.subagent = subagent
+        }
+
         mutating func visit(_ object: [String: Any], dates: DateParser) {
             guard !closed, let type = object["type"] as? String, type == "user" || type == "assistant",
                   (subagent || object["isSidechain"] as? Bool != true), object["isMeta"] as? Bool != true,
