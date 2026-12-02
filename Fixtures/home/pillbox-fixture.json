@@ -1,0 +1,52 @@
+{
+  "now": "2026-11-29T10:00:00Z",
+  "processes": [
+    {
+      "pid": 101,
+      "name": "codex",
+      "cwd": "/Users/dev/atlas"
+    },
+    {
+      "pid": 102,
+      "name": "codex",
+      "cwd": "/Users/dev/ledger"
+    },
+    {
+      "pid": 103,
+      "name": "claude",
+      "cwd": "/Users/dev/harbor"
+    },
+    {
+      "pid": 104,
+      "name": "T3 Code"
+    },
+    {
+      "pid": 105,
+      "name": "claude",
+      "cwd": "/Users/dev/harbor",
+      "ppid": 104,
+      "arguments": [
+        "claude",
+        "--session-id=0000bbbb-0000-4000-8000-000000000003"
+      ]
+    },
+    {
+      "pid": 106,
+      "name": "codex",
+      "cwd": "/Users/dev/ledger",
+      "ppid": 104,
+      "arguments": [
+        "codex",
+        "app-server"
+      ]
+    },
+    {
+      "pid": 107,
+      "name": "Claude"
+    },
+    {
+      "pid": 108,
+      "name": "Codex"
+    }
+  ]
+}

@@ -1,15 +1,48 @@
 # Pillbox
 
-A macOS menu bar pill that shows your local AI coding agents: which are working, which need you, and which just finished.
+Pillbox shows your local coding agents in the macOS menu bar. The pill appears when agents are active, shows when a session needs you or finishes, and hides when the last activity ends. Pillbox keeps watching for new work in the background.
 
-Supports Claude Code, Codex CLI, and T3 Code. Install it and it works, no setup required.
+| Agent | Setup |
+| --- | --- |
+| Claude Code | Local detection. Enable Agent Alerts in Settings for hook-based alerts. |
+| Codex CLI | Local detection. Enable Agent Alerts and approve the hooks in Codex with `/hooks` for hook-based alerts. |
+| T3 Code | Local SQLite by default. A paired connection is optional. |
 
-> Status: design phase. No code yet. See [docs/DESIGN.md](docs/DESIGN.md).
+Right-click the pill for Settings. With the packaged app, reopen Pillbox from Finder to reach Settings while the pill is hidden.
 
-## Privacy
+## Install with Homebrew
 
-Pillbox reads agent state from `~/.claude`, `~/.codex`, and `~/.t3` on your Mac. Nothing leaves your machine. The only network request is the update check.
+The preview formula builds Pillbox locally. It requires Xcode with a macOS 26 SDK.
 
-## License
+```sh
+brew install eliophan/tap/pillbox
+pillbox
+```
 
-MIT
+## Build from source
+
+Use macOS 15 or later and a Swift 6 toolchain with a macOS 26 SDK.
+
+```sh
+git clone https://github.com/eliophan/pillbox.git
+cd pillbox
+swift build
+swift test
+swift run Pillbox
+```
+
+To try Pillbox with synthetic sessions:
+
+```sh
+PILLBOX_DATA_ROOT="$PWD/Fixtures/home" swift run Pillbox --open-panel
+```
+
+The [contributor guide](CONTRIBUTING.md) covers building a local `.app` and adding agent integrations. [GitHub Releases](https://github.com/eliophan/pillbox/releases) hosts previews.
+
+## Contribute
+
+OpenCode is the first planned addition. Pick a task from the [roadmap](ROADMAP.md) or [GitHub Issues](https://github.com/eliophan/pillbox/issues), then follow the [contributor guide](CONTRIBUTING.md).
+
+Pillbox reads agent state on your Mac. Hooks and T3 pairing are opt-in. See the [design](docs/DESIGN.md) for the app and engine architecture.
+
+[MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

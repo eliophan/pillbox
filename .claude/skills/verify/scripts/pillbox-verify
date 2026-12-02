@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Drive the real Pillbox menu bar app for verification. See ../SKILL.md.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
+RUN_ID="${PILLBOX_RUN_ID:-default}"
+STATE="/tmp/pillbox-verify/$RUN_ID"
+EVIDENCE="$STATE/evidence"
+mkdir -p "$EVIDENCE"
+
+pid_alive() { [[ -f "$STATE/pid" ]] && kill -0 "$(cat "$STATE/pid")" 2>/dev/null; }
+locked() { ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; }
+
+cmd_build() {
+  (cd "$REPO" && swift build --product Pillbox >"$STATE/build.log" 2>&1) || { tail -20 "$STATE/build.log"; exit 1; }
+  (cd "$REPO" && swift build --product Pillbox --show-bin-path) > "$STATE/binpath"
+  git -C "$REPO" rev-parse --short HEAD > "$STATE/build-rev"
+  echo "built $(cat "$STATE/build-rev") at $(cat "$STATE/binpath")/Pillbox"
+}
+
+cmd_launch() {
+  local fixture="${1:-$REPO/Fixtures/home}"; shift || true
+  if pid_alive; then echo "already running pid $(cat "$STATE/pid") for run $RUN_ID"; exit 1; fi
+  [[ -f "$STATE/binpath" ]] || cmd_build
+  rm -rf "$STATE/root" && cp -R "$fixture" "$STATE/root"
+  PILLBOX_DATA_ROOT="$STATE/root" "$(cat "$STATE/binpath")/Pillbox" "$@" >"$STATE/app.log" 2>&1 &
+  echo $! > "$STATE/pid"
+  sleep 2
+  pid_alive || { echo "not ready: process exited"; tail -20 "$STATE/app.log"; exit 1; }
+  echo "ready pid $(cat "$STATE/pid") root $STATE/root"
+}
+
+cmd_doctor() {
+  if pid_alive; then echo "process: up pid $(cat "$STATE/pid")"; else echo "process: DOWN"; fi
+  echo "build: $(cat "$STATE/build-rev" 2>/dev/null || echo none) head: $(git -C "$REPO" rev-parse --short HEAD)"
+  echo "data root: $STATE/root"
+  if locked; then echo "screen: LOCKED (screencapture returns black; use 'snapshot' and flag live proof as pending)"; else echo "screen: unlocked"; fi
+  return 0
+}
+
+# Status item windows belong to the system, not to our pid, so shots use fixed screen regions.
+screen_width() { osascript -e 'tell application "Finder" to get bounds of window of desktop' | awk -F', ' '{print $3}'; }
+
+shoot() {
+  local name="$1" height="$2"
+  locked && { echo "screen locked: refusing a black screenshot"; exit 1; }
+  local w; w="$(screen_width)"
+  screencapture -x -R"$((w / 3)),0,$((w - w / 3)),$height" "$EVIDENCE/$name.png"
+  echo "$EVIDENCE/$name.png"
+}
+
+cmd_shot_pill() { shoot "${1:-pill}" 30; }
+cmd_shot_panel() { shoot "${1:-panel}" 640; }
+
+cmd_snapshot() {
+  local dir="$EVIDENCE/snapshot"; mkdir -p "$dir"
+  local fixture="${1:-$REPO/Fixtures/home}"; shift || true
+  cmd_stop >/dev/null 2>&1 || true
+  cmd_launch "$fixture" "--snapshot-dir=$dir" "$@" >/dev/null
+  for _ in $(seq 1 30); do [[ -n "$(ls "$dir" 2>/dev/null)" ]] && break; sleep 0.2; done
+  sleep 0.5
+  ls "$dir"/*.png
+}
+
+cmd_append() {
+  local rel="$1" line="$2"
+  printf '%s\n' "$line" >> "$STATE/root/$rel"
+  echo "appended to $rel"
+}
+
+cmd_stop() {
+  if pid_alive; then kill "$(cat "$STATE/pid")"; echo "stopped pid $(cat "$STATE/pid")"; fi
+  rm -f "$STATE/pid"
+  echo "evidence kept in $EVIDENCE"
+}
+
+case "${1:-}" in
+  build) shift; cmd_build "$@" ;;
+  launch) shift; cmd_launch "$@" ;;
+  doctor) shift; cmd_doctor "$@" ;;
+  shot-pill) shift; cmd_shot_pill "$@" ;;
+  shot-panel) shift; cmd_shot_panel "$@" ;;
+  snapshot) shift; cmd_snapshot "$@" ;;
+  append) shift; cmd_append "$@" ;;
+  stop) shift; cmd_stop "$@" ;;
+  *) echo "usage: pillbox-verify build|launch [fixture] [app args]|doctor|shot-pill [name]|shot-panel [name]|snapshot [fixture] [app args]|append <rel-path> <line>|stop"; exit 2 ;;
+esac
