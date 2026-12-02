@@ -91,7 +91,8 @@ The visual design was settled by prototype. The reference build is on branch `pr
 
 ## Distribution
 
-- The source preview can be built with SwiftPM or with a Homebrew formula. The ad hoc signed preview DMG is for testing. Developer ID signing, notarization, Sparkle, and a Homebrew cask are planned.
+- Packaged builds query public GitHub release metadata on launch and daily. Settings offers manual checks and optional macOS notifications. Updates are installed through the original installation method.
+- The source preview can be built with SwiftPM, the Homebrew formula, or the checksum-verified installer in `Scripts/install.sh`. The installer builds locally and places the app in `~/Applications`. The ad hoc signed preview DMG is for testing. Developer ID signing, notarization, Sparkle, and a Homebrew cask are planned.
 - Not on the Mac App Store: the sandbox blocks reading agent state and installing hooks.
 
 ## Later
