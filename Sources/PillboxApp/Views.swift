@@ -201,4 +201,3 @@ private struct SessionRow: View {
         }
     }
 }
-

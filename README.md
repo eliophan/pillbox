@@ -1,48 +1,39 @@
 # Pillbox
 
-A macOS menu bar pill that shows your local AI coding agents: which are working, which need you, and which just finished.
+Pillbox shows your local coding agents in the macOS menu bar. The pill appears when agents are active, shows when a session needs you or finishes, and hides when the last activity ends. Pillbox keeps watching for new work in the background.
 
-Supports Claude Code, Codex CLI, and T3 Code. Install it and it works, no setup required.
+| Agent | Setup |
+| --- | --- |
+| Claude Code | Local detection. Enable Agent Alerts in Settings for hook-based alerts. |
+| Codex CLI | Local detection. Enable Agent Alerts and approve the hooks in Codex with `/hooks` for hook-based alerts. |
+| T3 Code | Local SQLite by default. A paired connection is optional. |
 
-The pill appears with agent activity and disappears when the last activity ends. Pillbox keeps watching for new activity in the background. To access Settings while the pill is hidden, reopen Pillbox from Finder or Spotlight.
+Right-click the pill for Settings. With the packaged app, reopen Pillbox from Finder to reach Settings while the pill is hidden.
 
-> Status: early development. The app skeleton, the passive Codex source, and the T3 Code source exist. See [docs/DESIGN.md](docs/DESIGN.md).
+## Build from source
 
-## Develop
-
-Requires macOS 15+ and a Swift 6 toolchain (Xcode).
+Use macOS 15 or later and a Swift 6 toolchain with a macOS 26 SDK.
 
 ```sh
-# Build
+git clone https://github.com/eliophan/pillbox.git
+cd pillbox
 swift build
-
-# Test (headless; asserts on engine output only)
 swift test
-
-# Run against your real agent data
 swift run Pillbox
+```
 
-# Run against the checked-in fixture tree, with the list panel open
+To try Pillbox with synthetic sessions:
+
+```sh
 PILLBOX_DATA_ROOT="$PWD/Fixtures/home" swift run Pillbox --open-panel
 ```
 
-`PILLBOX_DATA_ROOT` replaces the home directory as the root for agent data (`<root>/.codex/sessions`, and so on). A root that holds `pillbox-fixture.json` also pins the clock and the process list, so the fixture works whenever you run it. See `Sources/PillboxEngine/FixtureTree.swift`. `Fixtures/home` has a working terminal Codex session (`atlas`), a done one (`ledger`), and a working Codex Desktop session (`notes`).
+The [contributor guide](CONTRIBUTING.md) covers building a local `.app` and adding agent integrations. [GitHub Releases](https://github.com/eliophan/pillbox/releases) hosts previews.
 
-`Fixtures/home/.t3` holds a small T3 Code database with one thread per state. The working Claude and approval Codex threads each have a matching provider file. The T3 Claude thread shares `harbor` with a separate terminal Claude session. Rebuild the database with `Scripts/make-t3-fixture.sh`, which loads `Fixtures/t3/schema.sql` and `seed.sql`.
+## Contribute
 
-Verification hooks: the pill button has accessibility identifier `pillbox.pill`, and the panel window has `pillbox.panel`.
+OpenCode is the first planned addition. Pick a task from the [roadmap](ROADMAP.md) or [GitHub Issues](https://github.com/eliophan/pillbox/issues), then follow the [contributor guide](CONTRIBUTING.md).
 
-### Layout
+Pillbox reads agent state on your Mac. Hooks and T3 pairing are opt-in. See the [design](docs/DESIGN.md) for the app and engine architecture.
 
-- `Sources/PillboxEngine`: UI-free core. `AgentSource`, `AgentSession`, `Engine`, `Presenter`, `CodexSource`, `T3Source` (read-only SQLite).
-- `Sources/PillboxApp`: the menu bar app. `StatusItemPresenter` is the AppKit `Presenter`.
-- `Tests/PillboxEngineTests`: `Harness` builds a fake data root, process list, and clock from real-shaped rollout lines.
-- `Sources/PillboxHook`: hook adapter; see [the hook protocol](docs/hook-protocol.md).
-
-## Privacy
-
-Pillbox reads agent state from `~/.claude`, `~/.codex`, and `~/.t3` on your Mac. Optional T3 pairing connects to the local T3 server using a read-only grant stored in Keychain. The app also checks for updates.
-
-## License
-
-MIT
+[MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

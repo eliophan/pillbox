@@ -1,0 +1,25 @@
+name: macOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and test
+        run: |
+          swift --version
+          swift build
+          swift test
+          python3 Scripts/check-localizations.py
+      - name: Package and verify the preview app
+        run: |
+          Scripts/package-app.sh "$RUNNER_TEMP/pillbox-preview"
+          test "$(\"$RUNNER_TEMP/pillbox-preview/Pillbox.app/Contents/MacOS/Pillbox\" --version)" = "0.1.0"

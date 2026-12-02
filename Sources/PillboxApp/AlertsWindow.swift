@@ -10,9 +10,12 @@ final class AlertsWindow: ObservableObject {
     @Published private(set) var isEnabled = false
     private var window: NSWindow?
     private let store: HookFileStore
+    private let executable: URL
 
     init(root: URL) {
-        let executable = Bundle.main.url(forAuxiliaryExecutable: "pillbox-hook")
+        // A Homebrew launcher can keep installed hook paths stable across formula upgrades.
+        executable = ProcessInfo.processInfo.environment["PILLBOX_HOOK_EXECUTABLE"].map { URL(fileURLWithPath: $0) }
+            ?? Bundle.main.url(forAuxiliaryExecutable: "pillbox-hook")
             ?? Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("pillbox-hook")
         store = HookFileStore(root: root, executable: executable.path)
         isEnabled = (try? store.isEnabled()) ?? false
@@ -20,8 +23,6 @@ final class AlertsWindow: ObservableObject {
 
     func show() {
         do {
-            let executable = Bundle.main.url(forAuxiliaryExecutable: "pillbox-hook")
-                ?? Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("pillbox-hook")
             guard FileManager.default.isExecutableFile(atPath: executable.path) else {
                 throw CocoaError(.fileNoSuchFile)
             }

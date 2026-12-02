@@ -86,11 +86,11 @@ The visual design was settled by prototype. The reference build is on branch `pr
 - Swift and SwiftUI, macOS 15+.
 - Rendering goes through a `Presenter` interface so a `LiveActivityPresenter` (ActivityKit, macOS 27.3+) can be added later without changing the core.
 - Launch at login enabled on first run via `SMAppService`, can be turned off.
-- No telemetry. Network access is limited to Sparkle update checks and the optional local T3 pairing connection. Data read from `~/.claude`, `~/.codex`, and `~/.t3` stays on the machine.
+- No telemetry. The optional T3 pairing connection uses the local T3 server. Sparkle update checks are planned for a later release. Data read from `~/.claude`, `~/.codex`, and `~/.t3` stays on the machine.
 
 ## Distribution
 
-- Developer ID signed and notarized DMG, Sparkle updates, Homebrew cask in a personal tap.
+- The source preview can be built with SwiftPM or with a Homebrew formula. The ad hoc signed preview DMG is for testing. Developer ID signing, notarization, Sparkle, and a Homebrew cask are planned.
 - Not on the Mac App Store: the sandbox blocks reading agent state and installing hooks.
 
 ## Later
