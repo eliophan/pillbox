@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "OpenCode": {},
     "Run brew upgrade eliophan/tap/pillbox.": {},
     "Open Pillbox Settings to see the release and installation instructions.": {},
     "Pillbox %@ is available.": {},

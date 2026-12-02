@@ -6,7 +6,7 @@ Pillbox is an open source macOS menu bar app that shows which local AI coding ag
 
 1. **Done**: tell the user when an agent finishes.
 2. **Overview**: show every running agent session at a glance.
-3. **Needs you**: tell the user when an agent waits for approval or input. This needs the optional hooks for Claude Code and Codex; T3 Code reports it without hooks.
+3. **Needs you** tells the user when an agent waits for approval or input. Claude Code and Codex use optional hooks. T3 Code and OpenCode 2 report requests through local APIs or storage.
 
 ## Sources (v1)
 
@@ -17,13 +17,14 @@ Each source is an adapter conforming to one `AgentSource` interface that emits `
 | Claude Code | process scan, transcripts in `~/.claude/projects/*/*.jsonl` | `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Notification`, `Stop`, `SessionEnd` |
 | Codex CLI | process scan, rollouts in `~/.codex/sessions/**/rollout-*.jsonl` (`task_started`, `task_complete`) | `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Stop` in `~/.codex/hooks.json` |
 | T3 Code | read-only SQLite at `~/.t3/userdata/statev2.sqlite` (runs, pending `runtime_requests`) | n/a |
+| OpenCode 2 Desktop and CLI | running processes, read-only `session_v2` in `~/.local/share/opencode/opencode.db`, and the registered loopback service for pending permissions and forms | n/a |
 
 - If the T3 schema check fails, Pillbox stops reading SQLite and offers WebSocket pairing (`orchestration.subscribeShell`). Users can also opt into pairing up front.
 - A session launched by T3 Code is shown once, as a T3 Code row with a provider badge (Claude, Codex). Detection: the agent process descends from the T3 app, the Codex rollout has `originator: "T3 Code"`, or the Claude `--session-id` matches.
 - Pillbox lists the T3 threads that T3's own sidebar lists. Delegate, subagent, side-chat, settled, archived and snoozed threads are hidden, and so are threads already seen after they finished. The Claude or Codex transcript behind a hidden thread is hidden too. A hidden delegate or subagent counts toward the thread it belongs to (same `lineage.rootThreadId`). While one runs and the thread's own turn has finished, the thread shows Waiting (`circle-dot-dashed`, grey), as T3's sidebar does. Waiting counts as active but opens no card. The pill shows the Waiting icon only when every active session is waiting. If one asks for approval or input, that thread shows Approval or Input.
-- A session blocked on subagents it started is Waiting in every product, as in T3's sidebar. Claude Code: the turn's only open tool calls are foreground `Agent` calls, or the turn ended while a background `Agent` call (`run_in_background`) has not reported back with a `<task-notification>` naming its `<tool-use-id>` (launches older than two hours before the turn ended are ignored, so a lost notification cannot hold Waiting forever). Codex: the turn's only open calls are `wait_agent`. A Waiting transcript outranks a Stop or prompt hook, which cannot see subagents; an approval, input or session-end hook still wins. Subagent transcripts never show as rows: Claude's live under `<session>/subagents/`, and Codex marks its rollouts `thread_source: "subagent"`.
+- Claude Code and Codex show Waiting when a session is blocked on its subagents. Claude Code: the turn's only open tool calls are foreground `Agent` calls, or the turn ended while a background `Agent` call (`run_in_background`) has not reported back with a `<task-notification>` naming its `<tool-use-id>` (launches older than two hours before the turn ended are ignored, so a lost notification cannot hold Waiting forever). Codex: the turn's only open calls are `wait_agent`. A Waiting transcript outranks a Stop or prompt hook, which cannot see subagents; an approval, input or session-end hook still wins. Subagent transcripts never show as rows: Claude's live under `<session>/subagents/`, and Codex marks its rollouts `thread_source: "subagent"`.
 - The paired T3 shell stream does not expose the native provider session ID, so provider-file deduplication can be incomplete when pairing is used.
-- A session launched directly in a terminal shows as Claude or Codex.
+- OpenCode identifies CLI sessions by explicit session ID or working directory and uses the desktop process for app sessions. Its managed service registration defaults to `~/.local/state/opencode/service.json`. Standalone CLI reports Working and Done using SQLite. Support covers local OpenCode 2 sessions.
 - Desktop apps: Claude Code inside Claude.app (transcript `entrypoint: claude-desktop`) shows as "Claude App". Codex inside the Codex desktop app (rollout `originator: Codex Desktop`) shows as "Codex App". The host is taken from these file markers first, and the process tree is a cross-check. Plain chats in Claude.app or ChatGPT.app live in the cloud and are out of scope.
 
 ## Hooks
@@ -38,8 +39,8 @@ Each source is an adapter conforming to one `AgentSource` interface that emits `
 
 The visual design was settled by prototype. The reference build is on branch `prototype/menu-bar-ui` at `a8471bf`. Run it with `swift run --package-path Prototypes/MenuBarUI`.
 
-- **Products.** Sessions group by product, not by host. Order: Claude, T3 Code, Codex. Terminal and app sessions of Claude share the Claude group, and the same holds for Codex. Every T3 Code session is in the T3 Code group and shows a small provider logo (Claude or Codex).
-- **Logos.** Logos are the icons of the installed apps, looked up by bundle id: `com.anthropic.claudefordesktop`, `com.t3tools.t3code`, `com.openai.codex`. When an app is not installed, a glyph is used instead. Logos are circles and stay the same size whether one or several show. No ring and no status dot on a logo.
+- **Products.** Sessions group by product, not by host. The group order is Claude, T3 Code, Codex, and OpenCode. Desktop and terminal sessions of the same product share a group. Every T3 Code session is in the T3 Code group and shows a small provider logo (Claude or Codex).
+- **Logos.** Logos are the icons of the installed apps, looked up by bundle id: `com.anthropic.claudefordesktop`, `com.t3tools.t3code`, `com.openai.codex`, and `ai.opencode.desktop`. When an app is not installed, a glyph is used instead. Logos are circles and stay the same size whether one or several show. No ring and no status dot on a logo.
 - **Status vocabulary.** Colour lives on icons only, never on backgrounds, buttons, or rows. Icons are static Lucide icons, the set T3 Code uses, with no animation. They are drawn from Lucide's path data with its 2-unit round stroke (`Sources/PillboxApp/Lucide.swift`, ISC, see `THIRD_PARTY_NOTICES.md`).
 
   | Status | Lucide icon | Colour |
@@ -73,11 +74,11 @@ The visual design was settled by prototype. The reference build is on branch `pr
   - Working, Waiting, Approval and Input sessions show.
   - A finished session flashes Done (card and pill, about 4 seconds), then leaves the panel. A session already done when Pillbox starts is not shown.
   - Closing the terminal (the agent process exits, crashes, or `/clear` starts a new session) removes the session at once.
-  - Quitting the host app removes its sessions at once: T3 Code, the Claude app (`Claude`) or the Codex app (`Codex`).
-  - A desktop-app session has no process of its own, so it ends after 30 minutes without file activity.
+  - Quitting the host app removes its sessions at once: T3 Code, Claude, Codex, or OpenCode.
+  - Claude and Codex desktop sessions end after 30 minutes without file activity.
   - The engine still tracks done and ended sessions (`Snapshot.sessions`); ended ones are kept 10 minutes so a closed session cannot come back on a new process. The views draw `Snapshot.activities`.
   - The pill counts only working, waiting and needs-you sessions.
-- Clicking a row jumps to the session: T3 via `t3code://threads/{environmentId}/{threadId}`, terminal sessions by activating the terminal app, Claude App and Codex App sessions by activating that app (or a deep link if one exists).
+- Clicking a row jumps to the session: T3 via `t3code://threads/{environmentId}/{threadId}`, terminal sessions by activating the terminal app, desktop agent sessions by opening the corresponding app.
 - First launch: sessions are available immediately in the list. There is no onboarding flow, and the panel does not open automatically. Alerts are offered in Settings, not in the panel.
 - English UI using String Catalogs for later localization.
 
@@ -86,7 +87,7 @@ The visual design was settled by prototype. The reference build is on branch `pr
 - Swift and SwiftUI, macOS 15+.
 - Rendering goes through a `Presenter` interface so a `LiveActivityPresenter` (ActivityKit, macOS 27.3+) can be added later without changing the core.
 - Launch at login enabled on first run via `SMAppService`, can be turned off.
-- No telemetry. The optional T3 pairing connection uses the local T3 server. Sparkle update checks are planned for a later release. Data read from `~/.claude`, `~/.codex`, and `~/.t3` stays on the machine.
+- No telemetry. The optional T3 pairing connection uses the local T3 server. Sparkle update checks are planned for a later release. Pillbox keeps data from local agent stores on the machine.
 
 ## Distribution
 

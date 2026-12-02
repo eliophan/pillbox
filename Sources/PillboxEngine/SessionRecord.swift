@@ -252,7 +252,7 @@ private struct ReconcileObservation {
     }
 
     var usesInactivity: Bool {
-        row.host == .app || row.host == .t3 && row.lastFileActivity != nil
+        row.host == .app && row.product != .openCode || row.host == .t3 && row.lastFileActivity != nil
             || hook?.rowID == row.id && !tracksProcess
     }
 

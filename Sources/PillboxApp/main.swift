@@ -32,7 +32,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updates?.start()
         let environment = Self.environment()
         let t3 = T3Connection(dataRoot: environment.dataRoot)
-        var sources: [any AgentSource] = [ClaudeSource(), CodexSource(), t3]
+        let variables = ProcessInfo.processInfo.environment
+        func openCodeDirectory(_ key: String) -> URL? {
+            guard variables[LaunchConfig.dataRootVariable] == nil,
+                  let path = variables[key], path.hasPrefix("/") else { return nil }
+            return URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("opencode")
+        }
+        let openCode = OpenCodeSource(dataDirectory: openCodeDirectory("XDG_DATA_HOME"),
+                                      stateDirectory: openCodeDirectory("XDG_STATE_HOME"))
+        var sources: [any AgentSource] = [ClaudeSource(), CodexSource(), t3, openCode]
         if FixtureTree.isFixture(environment.dataRoot) { sources.append(DebugSource()) }
         engine = Engine(sources: sources, environment: environment)
         presenter = StatusItemPresenter()
