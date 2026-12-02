@@ -3,7 +3,7 @@ name: macOS
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, spec/1-pillbox-v1]
 
 permissions:
   contents: read
