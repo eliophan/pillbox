@@ -9,9 +9,6 @@ import Foundation
 /// - Nothing infers "done" from silence, so a long tool call with no transcript writes stays working.
 /// - The engine uses the entrypoint and process snapshot to assign hosts and track liveness.
 public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
-    /// Older files are loaded only for a live process.
-    static let lookback: TimeInterval = 24 * 3600
-
     private struct Parsed {
         var cwd: String
         var entrypoint: String
@@ -30,11 +27,13 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
         /// The latest human prompt, when the turn is in flight.
         var promptAt: Date
         /// The latest tool result after the prompt: the agent resumed after a permission or tool wait.
-        var resumedAt: Date?
+        var progress: ClaudeToolProgress
     }
 
     private let lock = NSLock()
     private var cache = FileCache<Parsed>()
+    private var subagentCache = FileCache<ClaudeToolProgress>()
+    private var usedSubagents: Set<String> = []
 
     public init() {}
 
@@ -44,31 +43,19 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
 
     func observations(in environment: EngineEnvironment, terminalProducts: Set<String>)
         -> (rows: [AgentSession], olderFiles: [OlderSessionFile]) {
-        let now = environment.now()
-        let cutoff = now.addingTimeInterval(-Self.lookback)
-        let found = transcriptFiles(under: environment.dataRoot)
-
-        lock.lock()
-        defer { lock.unlock() }
-        var live: Set<String> = []
-        var raw: [AgentSession] = []
-        var olderFiles: [OlderSessionFile] = []
-        for file in found {
-            guard file.modified >= cutoff || environment.boundLiveSessionIDs.contains(file.sessionID) else {
-                if terminalProducts.contains("claude") {
-                    olderFiles.append(OlderSessionFile(
-                        id: file.sessionID, product: .claude, sourceID: file.sourceID, modified: file.modified,
-                        location: { Self.readLocation(file.path) },
-                        load: { self.lock.withLock { self.session(file, now: now) } }
-                    ))
-                }
-                continue
-            }
-            live.insert(file.path)
-            if let row = session(file, now: now) { raw.append(row) }
+        let files = transcriptFiles(under: environment.dataRoot)
+        return lock.withLock {
+            usedSubagents.removeAll(keepingCapacity: true)
+            let observations = scanSessionFiles(
+                files, product: .claude, environment: environment, terminalProducts: terminalProducts,
+                readLocation: Self.readLocation,
+                load: session,
+                loadDeferred: { file, now in self.lock.withLock { self.session(file, now: now) } },
+                retain: { cache.retain($0) }
+            )
+            subagentCache.retain(usedSubagents)
+            return observations
         }
-        cache.retain(live)
-        return (raw, olderFiles)
     }
 
     private func session(_ file: TranscriptFile, now: Date) -> AgentSession? {
@@ -76,7 +63,32 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             Self.parse(url: URL(fileURLWithPath: file.path))
         }
         guard let parsed, let turn = parsed.turn else { return nil }
-        return Self.session(from: parsed, turn: turn, file: file, now: now)
+        var row = Self.session(from: parsed, turn: turn, file: file, now: now)
+        if turn.working || turn.waiting { row.subagentProgress = subagentProgress(for: file) }
+        return row
+    }
+
+    private func subagentProgress(for parent: TranscriptFile) -> [String: ClaudeToolProgress] {
+        let directory = URL(fileURLWithPath: parent.path).deletingPathExtension().appendingPathComponent("subagents")
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
+        guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+              let files = try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
+              ) else { return [:] }
+        var progress: [String: ClaudeToolProgress] = [:]
+        for file in files where file.pathExtension == "jsonl" && file.lastPathComponent.hasPrefix("agent-") {
+            guard let values = try? file.resourceValues(forKeys: keys),
+                  values.isRegularFile == true, values.isSymbolicLink == false,
+                  let modified = values.contentModificationDate, let size = values.fileSize else { continue }
+            usedSubagents.insert(file.path)
+            let id = String(file.deletingPathExtension().lastPathComponent.dropFirst("agent-".count))
+            progress[id] = subagentCache.value(path: file.path, modified: modified, size: size) {
+                guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+                defer { try? handle.close() }
+                return Self.readTail(handle, size: size, dates: DateParser(), subagent: true).turn?.progress
+            }
+        }
+        return progress
     }
 
     // MARK: Session mapping
@@ -98,13 +110,14 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             sourceMarker: parsed.entrypoint, sourceSessionID: file.sourceID, sourceCwd: parsed.cwd
         )
         session.sourceStartedAt = parsed.startedAt
-        session.turnEventAt = turn.working ? max(turn.promptAt, turn.resumedAt ?? turn.promptAt) : turn.at
+        session.turnEventAt = turn.working ? max(turn.promptAt, turn.progress.resumedAt ?? turn.promptAt) : turn.at
+        session.openToolAt = turn.progress.openToolAt
         return session
     }
 
     // MARK: Files
 
-    private struct TranscriptFile {
+    private struct TranscriptFile: SessionFile {
         var path: String
         var modified: Date
         var size: Int
@@ -215,7 +228,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
     }
 
     /// Walks backwards in growing windows until the last turn state and its prompt are found.
-    private static func readTail(_ handle: FileHandle, size: Int, dates: DateParser) -> Tail {
+    private static func readTail(_ handle: FileHandle, size: Int, dates: DateParser, subagent: Bool = false) -> Tail {
         var window = 256 * 1024
         while true {
             let length = min(window, size)
@@ -228,7 +241,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             var tail = Tail()
             var last: (working: Bool, at: Date)?
             var promptAt: Date?
-            var batch = ToolBatch()
+            var batch = ToolBatch(subagent: subagent)
             var agents = AgentWaits()
             for line in lines.reversed() {
                 guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
@@ -236,7 +249,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
                    let title = object["customTitle"] as? String, !title.isEmpty {
                     tail.customTitle = title
                 }
-                if last == nil, let end = turnRecord(object, dates: dates) { last = end }
+                if last == nil, let end = turnRecord(object, dates: dates, subagent: subagent) { last = end }
                 if promptAt == nil { batch.visit(object, dates: dates) }
                 agents.visit(object, inTurn: promptAt == nil, dates: dates)
                 if promptAt == nil, humanPrompt(object) != nil || isInterrupt(object) {
@@ -249,7 +262,7 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
                     working: last.working,
                     waiting: last.working ? agents.onlyForegroundAgentsOpen : agents.backgroundRunning(since: last.at),
                     at: last.at, promptAt: promptAt ?? last.at,
-                    resumedAt: batch.resumedAt(startReached: offset == 0)
+                    progress: batch.progress(startReached: offset == 0)
                 )
                 return tail
             }
@@ -259,9 +272,9 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
     }
 
     /// A conversational record, as (is the turn still in flight, when). Nil for everything else.
-    private static func turnRecord(_ object: [String: Any], dates: DateParser) -> (working: Bool, at: Date)? {
+    private static func turnRecord(_ object: [String: Any], dates: DateParser, subagent: Bool) -> (working: Bool, at: Date)? {
         guard let type = object["type"] as? String, type == "user" || type == "assistant",
-              object["isSidechain"] as? Bool != true, object["isMeta"] as? Bool != true,
+              (subagent || object["isSidechain"] as? Bool != true), object["isMeta"] as? Bool != true,
               let message = object["message"] as? [String: Any],
               let at = dates.parse(object["timestamp"] as? String)
         else { return nil }
@@ -280,20 +293,28 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
     /// the turn is answered, so a newer batch that is still open never cancels an earlier resume.
     /// Fed records newest first; a user record ends the batch above it.
     private struct ToolBatch {
+        let subagent: Bool
         private var calls: Set<String> = []
         private var results: [String: Date] = [:]
         private var answeredAt: Date?
+        private var batchStartedAt: Date?
+        private var newestOpenAt: Date?
         private var closed = false
 
         mutating func visit(_ object: [String: Any], dates: DateParser) {
             guard !closed, let type = object["type"] as? String, type == "user" || type == "assistant",
-                  object["isSidechain"] as? Bool != true, object["isMeta"] as? Bool != true,
+                  (subagent || object["isSidechain"] as? Bool != true), object["isMeta"] as? Bool != true,
                   let message = object["message"] as? [String: Any]
             else { return }
             let blocks = message["content"] as? [[String: Any]] ?? []
             if type == "assistant" {
                 for block in blocks where block["type"] as? String == "tool_use" {
-                    if let id = block["id"] as? String { calls.insert(id) }
+                    if let id = block["id"] as? String {
+                        calls.insert(id)
+                        if let at = dates.parse(object["timestamp"] as? String) {
+                            batchStartedAt = max(at, batchStartedAt ?? at)
+                        }
+                    }
                 }
                 return
             }
@@ -314,16 +335,19 @@ public final class ClaudeSource: FileSessionSource, @unchecked Sendable {
             if !calls.isEmpty, calls.allSatisfy({ results[$0] != nil }) {
                 let landed = calls.compactMap { results[$0] }.max()
                 answeredAt = [answeredAt, landed].compactMap { $0 }.max()
+            } else if !calls.isEmpty, let started = batchStartedAt {
+                newestOpenAt = max(started, newestOpenAt ?? started)
             }
             calls = []
+            batchStartedAt = nil
         }
 
         /// When the latest answered batch's last result landed. The oldest batch counts only once the
         /// whole of it was seen: the prompt closed it, or the walk reached the start of the file.
-        func resumedAt(startReached: Bool) -> Date? {
+        func progress(startReached: Bool) -> ClaudeToolProgress {
             var copy = self
             if closed || startReached { copy.closeOpenBatch() }
-            return copy.answeredAt
+            return ClaudeToolProgress(resumedAt: copy.answeredAt, openToolAt: copy.newestOpenAt)
         }
     }
 

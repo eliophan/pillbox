@@ -183,6 +183,9 @@ public final class Engine: @unchecked Sendable {
         guard event.version == 1, event.state != nil, !event.source.isEmpty, !event.sessionId.isEmpty else { return }
         lock.withLock {
             let observation = HookObservation(event: event, received: environment.now())
+            if event.event == "permissionNotification",
+               let pending = pendingHooks[observation.identity], pending.event.event == "approval",
+               pending.permissionKey == observation.permissionKey { return }
             pendingHooks[observation.identity] = observation
         }
     }

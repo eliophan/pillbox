@@ -110,6 +110,112 @@ struct HookTests {
         #expect(engine.refresh().sessions.first { $0.id == before.id }?.state == .working)
     }
 
+    @Test func aLateClaudeNotificationDoesNotReshowResolvedApproval() throws {
+        let h = Harness()
+        let transcript = Transcript()
+        let file = h.writeTranscript(lines: [
+            transcript.prompt("Run the checks", at: h.now),
+            transcript.assistant(stopReason: "tool_use", at: h.now),
+        ])
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd)]
+        let engine = h.claudeEngine()
+        h.advance(1)
+        engine.ingest(HookEvent(version: 1, event: "approval", sessionId: transcript.sessionId,
+                                cwd: transcript.cwd, source: "claude", title: nil, pid: nil))
+        #expect(engine.refresh().sessions.first?.state == .needsYou(.approval))
+
+        h.advance(2)
+        h.append([transcript.toolResult(at: h.now)], to: file)
+        #expect(engine.refresh().sessions.first?.state == .working)
+
+        h.advance(4)
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "session_id": transcript.sessionId, "cwd": transcript.cwd,
+            "hook_event_name": "Notification", "notification_type": "permission_prompt",
+        ])
+        engine.ingest(try #require(HookEvent.from(payload: payload, source: "claude")))
+        #expect(engine.refresh().sessions.first?.state == .working)
+
+        h.advance(20)
+        engine.ingest(try #require(HookEvent.from(payload: payload, source: "claude")))
+        #expect(engine.refresh().sessions.first?.state == .needsYou(.approval))
+    }
+
+    @Test func aNewClaudeToolCanStillReportANotificationOnlyApproval() throws {
+        let h = Harness()
+        let transcript = Transcript()
+        let file = h.writeTranscript(lines: [
+            transcript.prompt("Run the checks", at: h.now),
+            transcript.assistant(stopReason: "tool_use", at: h.now),
+        ])
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd)]
+        let engine = h.claudeEngine()
+        h.advance(1)
+        engine.ingest(HookEvent(version: 1, event: "approval", sessionId: transcript.sessionId,
+                                cwd: transcript.cwd, source: "claude", title: nil, pid: nil))
+        #expect(engine.refresh().sessions.first?.state == .needsYou(.approval))
+        h.advance(1)
+        h.append([transcript.toolResult(at: h.now)], to: file)
+        h.advance(1)
+        h.append([transcript.assistant(stopReason: "tool_use", toolID: "new-tool", at: h.now)], to: file)
+        #expect(engine.refresh().sessions.first?.state == .working)
+        h.advance(6)
+        engine.ingest(HookEvent(version: 1, event: "permissionNotification", sessionId: transcript.sessionId,
+                                cwd: transcript.cwd, source: "claude", title: nil, pid: nil))
+        #expect(engine.refresh().sessions.first?.state == .needsYou(.approval))
+    }
+
+    @Test func onlyTheRequestingClaudeSubagentCanClearItsApproval() throws {
+        let h = Harness()
+        let transcript = Transcript()
+        let parent = h.writeTranscript(lines: [
+            transcript.prompt("Review the change", at: h.now), transcript.agentCall(id: "task", at: h.now),
+        ])
+        let folder = parent.deletingPathExtension().appendingPathComponent("subagents")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let requesting = folder.appendingPathComponent("agent-a.jsonl")
+        let other = folder.appendingPathComponent("agent-b.jsonl")
+        let tool = transcript.assistant(stopReason: "tool_use", at: h.now, sidechain: true) + "\n"
+        try tool.write(to: requesting, atomically: true, encoding: .utf8)
+        try tool.write(to: other, atomically: true, encoding: .utf8)
+        h.processes = [RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd)]
+        let engine = h.claudeEngine()
+        #expect(engine.refresh().sessions.first?.state == .waiting)
+
+        h.advance(1)
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "session_id": transcript.sessionId, "cwd": transcript.cwd,
+            "hook_event_name": "PermissionRequest", "agent_id": "a",
+        ])
+        engine.ingest(try #require(HookEvent.from(payload: payload, source: "claude")))
+        #expect(engine.refresh().sessions.first?.state == .needsYou(.approval))
+
+        h.advance(2)
+        h.append([transcript.toolResult(at: h.now)], to: other)
+        #expect(engine.refresh().sessions.first?.state == .needsYou(.approval))
+        h.append([transcript.toolResult(at: h.now)], to: requesting)
+        let snapshot = engine.refresh()
+        #expect(snapshot.sessions.count == 1)
+        #expect(snapshot.sessions.first?.state == .waiting)
+    }
+
+    @Test func hookPIDCannotMoveAnExistingSessionToAnotherDirectory() {
+        let h = Harness()
+        let transcript = Transcript()
+        h.writeTranscript(lines: [transcript.prompt("Run tests", at: h.now)])
+        h.processes = [
+            RunningProcess(pid: 42, name: "claude", cwd: transcript.cwd),
+            RunningProcess(pid: 43, name: "claude", cwd: "/tmp/unrelated"),
+        ]
+        let engine = h.claudeEngine()
+        #expect(engine.refresh().sessions.first?.terminalPID == 42)
+        engine.ingest(HookEvent(version: 1, event: "approval", sessionId: transcript.sessionId,
+                                cwd: transcript.cwd, source: "claude", title: nil, pid: 43))
+        let row = engine.refresh().sessions.first
+        #expect(row?.terminalPID == 42)
+        #expect(row?.state == .needsYou(.approval))
+    }
+
     @Test func claudeIdlePromptLeavesDoneSessionDone() throws {
         let h = Harness()
         let transcript = Transcript()
@@ -428,6 +534,17 @@ struct HookExecutableTests {
         let event = try #require(received.event)
         #expect(try JSONEncoder().encode(event).count <= 1800)
         #expect(event.state == .done)
+    }
+
+    @Test func handlesFourMegabyteUnicodeTitleWithoutListener() throws {
+        let title = "a" + String(repeating: "\u{301}", count: 2_000_000)
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "session_id": "abc", "cwd": "/tmp", "hook_event_name": "Stop", "title": title,
+        ])
+        let (status, elapsed) = try runHook(socketPath: "/tmp/pb-\(UUID().uuidString).sock", payload: payload)
+        #expect(status == 0)
+        // The release build is measured separately against the 100 ms target.
+        #expect(elapsed < 1)
     }
 
     @Test func deliversEvent() throws {
