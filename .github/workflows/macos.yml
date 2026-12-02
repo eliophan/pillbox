@@ -25,7 +25,7 @@ jobs:
           output="$RUNNER_TEMP/pillbox-preview"
           Scripts/package-app.sh "$output"
           executable="$output/Pillbox.app/Contents/MacOS/Pillbox"
-          test "$("$executable" --version)" = "0.1.0"
+          test "$("$executable" --version)" = "0.1.1"
       - name: Create the ad hoc preview disk image
         if: github.event_name == 'workflow_dispatch'
         run: |
